@@ -6,9 +6,14 @@ local RunService = game:GetService("RunService")
 local FOLDER_NAME = "Remotes"
 
 local EVENTS = table.freeze({
-	"FireWeapon", -- client -> server: origin, direction, weapon id
-	"HookRequest", -- client -> server: hook side, target point
-	"HitConfirmed", -- server -> client
+	"FireWeapon", -- client -> server: ray origin, ray direction
+	"Reload", -- client -> server
+	"Melee", -- client -> server: look direction (Rivet Lance)
+	"HookRequest", -- client -> server: side, hit part (nil to release), offset in part space
+	"HookState", -- server -> clients: owner, side, part (nil = released), offset
+	"ShotFired", -- server -> other clients: shooter, muzzle position, end position (tracers)
+	"HitConfirmed", -- server -> shooter: hit kind, damage, position
+	"Knockback", -- server -> client: velocity to apply to your character
 	"MatchState", -- server -> all clients
 	"BattlePointsChanged", -- server -> client
 	"BuyStreak", -- client -> server: streak id
