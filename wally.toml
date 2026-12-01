@@ -1,0 +1,9 @@
+[package]
+name = "ari-flores-dev/nexus-9"
+version = "0.1.0"
+registry = "https://github.com/UpliftGames/wally-index"
+realm = "shared"
+private = true
+
+[dependencies]
+# Saved data (step 4) will use a session-locked profile library such as ProfileStore.
