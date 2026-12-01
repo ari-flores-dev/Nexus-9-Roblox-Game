@@ -14,6 +14,27 @@ Design doc: see [docs/DESIGN.md](docs/DESIGN.md).
 3. Run `rojo serve`, open Roblox Studio, and connect with the Rojo plugin.
    To build a place file instead: `rojo build -o Nexus9.rbxl`.
 
+## Playtest the combat prototype
+
+The arena, gear and Colossus are built by code when the game starts, so the place looks empty
+in edit mode. Press **Play** (F5) in Studio to see them.
+
+| Action | Keys |
+| --- | --- |
+| Move / look | WASD / mouse |
+| Fire / aim | Left click / right click |
+| Skyhook left / right | Q / E (hold to stay hooked, release to let go) |
+| Reel in and boost | Space (hold) while hooked or in the air |
+| Rivet Lance | F (hits much harder at speed; 5x on the Boiler Core) |
+| Reload / swap shoulder | R / middle mouse |
+| Free the cursor / hide help | Left Alt / H |
+
+Gamepad works too: sticks, RT fire, LT aim, LB / RB hooks, A boost, X reload, R3 lance.
+
+Things to try: shoot the training dummies by the trenches, swing between the cranes over the
+freight lot, then hook onto the Colossus's back, boost in and hit the glowing Boiler Core with
+the Lance. Shooting a limb enough cripples it; the core moves after every 30% of health lost.
+
 ## Layout
 
 | Path | In Studio | What lives there |
@@ -21,6 +42,9 @@ Design doc: see [docs/DESIGN.md](docs/DESIGN.md).
 | `src/shared` | ReplicatedStorage.Shared | Types, remote definitions (`Net.luau`), tuning config |
 | `src/server` | ServerScriptService.Server | Bootstrap plus one module per service in `Services/` |
 | `src/client` | StarterPlayerScripts.Client | Bootstrap plus one module per controller in `Controllers/` |
+| `src/character` | StarterCharacterScripts | Scripts that run inside each soldier (health regen) |
+| `src/server/World` | ServerScriptService.Server.World | The greybox arena, gear and training dummies, built from parts |
+| `src/server/Giants` | ServerScriptService.Server.Giants | The Colossus model and its AI |
 
 Services and controllers expose `Init` and `Start`. The bootstrap calls every `Init`, then every `Start`.
 

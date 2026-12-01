@@ -1,0 +1,536 @@
+--!strict
+-- One AI Colossus: picks targets, walks the freight lot, stomps, swipes, shakes off riders,
+-- takes damage by zone, cripples limbs, moves its Boiler Core and collapses when killed.
+local CollectionService = game:GetService("CollectionService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+
+local Combat = require(ReplicatedStorage.Shared.Config.Combat)
+local CombatMath = require(ReplicatedStorage.Shared.CombatMath)
+local Net = require(ReplicatedStorage.Shared.Net)
+local Palette = require(ReplicatedStorage.Shared.Palette)
+local ColossusModel = require(script.Parent.ColossusModel)
+
+local Tuning = Combat.Colossus
+local HIP_HEIGHT = ColossusModel.HIP_HEIGHT
+
+local Colossus = {}
+
+type ActionKind = "Stomp" | "Swipe" | "Shake"
+
+type Action = {
+	kind: ActionKind,
+	t: number,
+	windup: number,
+	strike: number,
+	recover: number,
+	hitDone: boolean,
+}
+
+export type DamageResult = {
+	dealt: number,
+	zone: CombatMath.Zone,
+	killed: boolean,
+	crippled: string?, -- limb name, the moment it gets crippled
+	coreShiftedTo: string?,
+}
+
+export type Colossus = {
+	rig: ColossusModel.Rig,
+	health: number,
+	position: Vector3, -- point on the ground under the hips
+	yaw: number,
+	phase: number,
+	moveBlend: number,
+	action: Action?,
+	cooldown: number,
+	coreSpot: string,
+	damageSinceShift: number,
+	limbDamage: { [string]: number },
+	crippled: { [string]: boolean },
+	riderTime: number,
+	wanderGoal: Vector3?,
+	wanderTimer: number,
+	dead: boolean,
+	deadTime: number,
+	roamMin: Vector3,
+	roamMax: Vector3,
+	time: number,
+}
+
+local knockbackEvent = Net.event("Knockback")
+local rng = Random.new()
+
+local function aliveRoot(player: Player): (BasePart?, Humanoid?)
+	local character = player.Character
+	if not character then
+		return nil, nil
+	end
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if humanoid and humanoid.Health > 0 and root and root:IsA("BasePart") then
+		return root, humanoid
+	end
+	return nil, nil
+end
+
+local function flat(v: Vector3): Vector3
+	return Vector3.new(v.X, 0, v.Z)
+end
+
+local function ease(t: number): number
+	t = math.clamp(t, 0, 1)
+	return t * t * (3 - 2 * t)
+end
+
+local function shockwave(position: Vector3, radius: number, color: Color3)
+	local ring = Instance.new("Part")
+	ring.Shape = Enum.PartType.Cylinder
+	ring.Anchored = true
+	ring.CanCollide = false
+	ring.CanQuery = false
+	ring.CanTouch = false
+	ring.Material = Enum.Material.Neon
+	ring.Color = color
+	ring.Transparency = 0.3
+	ring.Size = Vector3.new(0.4, 2, 2)
+	ring.CFrame = CFrame.new(position) * CFrame.Angles(0, 0, math.pi / 2)
+	ring.Parent = workspace:FindFirstChild("Effects") or workspace
+	local tween =
+		TweenService:Create(ring, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(0.4, radius * 2, radius * 2),
+			Transparency = 1,
+		})
+	tween:Play()
+	tween.Completed:Once(function()
+		ring:Destroy()
+	end)
+end
+
+function Colossus.new(spawn: CFrame, parent: Instance, roamMin: Vector3, roamMax: Vector3): Colossus
+	local spots = Tuning.coreSpots
+	local coreSpot = spots[rng:NextInteger(1, #spots)]
+	local _, yaw, _ = spawn:ToEulerAnglesYXZ()
+	local rig = ColossusModel.build(spawn * CFrame.new(0, HIP_HEIGHT, 0), parent, coreSpot)
+	local self: Colossus = {
+		rig = rig,
+		health = Tuning.maxHealth,
+		position = spawn.Position,
+		yaw = yaw,
+		phase = 0,
+		moveBlend = 0,
+		action = nil,
+		cooldown = 2,
+		coreSpot = coreSpot,
+		damageSinceShift = 0,
+		limbDamage = {},
+		crippled = {},
+		riderTime = 0,
+		wanderGoal = nil,
+		wanderTimer = 0,
+		dead = false,
+		deadTime = 0,
+		roamMin = roamMin,
+		roamMax = roamMax,
+		time = 0,
+	}
+	local model = rig.model
+	model:SetAttribute("Health", self.health)
+	model:SetAttribute("MaxHealth", Tuning.maxHealth)
+	model:SetAttribute("CoreSpot", coreSpot)
+	model:SetAttribute("Crippled", "")
+	CollectionService:AddTag(model, "Colossus")
+	return self
+end
+
+local function forward(self: Colossus): Vector3
+	return Vector3.new(-math.sin(self.yaw), 0, -math.cos(self.yaw))
+end
+
+local function nearestTarget(self: Colossus): BasePart?
+	local best: BasePart? = nil
+	local bestDistance = Tuning.aggroRange
+	for _, player in Players:GetPlayers() do
+		local root = aliveRoot(player)
+		if root then
+			local distance = flat(root.Position - self.position).Magnitude
+			if distance < bestDistance then
+				best, bestDistance = root, distance
+			end
+		end
+	end
+	return best
+end
+
+-- Players standing or hooked on the giant's back and shoulders.
+local function riders(self: Colossus): { Player }
+	local torso = self.rig.segments.Torso
+	local list = {}
+	for _, player in Players:GetPlayers() do
+		local root = aliveRoot(player)
+		if
+			root
+			and (root.Position - torso.Position).Magnitude < Tuning.shakeRadius
+			and root.Position.Y > self.rig.root.Position.Y + 2
+		then
+			table.insert(list, player)
+		end
+	end
+	return list
+end
+
+local function hurtPlayersIn(center: Vector3, radius: number, damage: number, push: (Vector3) -> Vector3)
+	for _, player in Players:GetPlayers() do
+		local root, humanoid = aliveRoot(player)
+		if root and humanoid and (root.Position - center).Magnitude <= radius then
+			humanoid:TakeDamage(damage)
+			knockbackEvent:FireClient(player, push(root.Position))
+		end
+	end
+end
+
+local function impact(self: Colossus, kind: ActionKind)
+	local knock = Tuning.knockback
+	if kind == "Stomp" then
+		local foot = self.rig.segments.RightShin.Position
+		local center = Vector3.new(foot.X, self.position.Y + 2, foot.Z)
+		shockwave(Vector3.new(foot.X, self.position.Y + 0.6, foot.Z), Tuning.stompRange, Palette.Steam)
+		hurtPlayersIn(center, Tuning.stompRange, Tuning.stompDamage, function(at: Vector3)
+			local away = flat(at - center)
+			local dir = if away.Magnitude > 0.1 then away.Unit else forward(self)
+			return dir * knock + Vector3.new(0, knock * 0.5, 0)
+		end)
+	elseif kind == "Swipe" then
+		local center = (self.rig.root.CFrame * CFrame.new(2, -4, -13)).Position
+		local right = self.rig.root.CFrame.RightVector
+		hurtPlayersIn(center, 13, Tuning.swipeDamage, function()
+			return (forward(self) * 0.5 - right * 0.8).Unit * knock + Vector3.new(0, knock * 0.4, 0)
+		end)
+	else
+		local center = self.rig.segments.Torso.Position
+		for _, vent in self.rig.vents do
+			vent:Emit(40)
+		end
+		shockwave(center, Tuning.shakeRadius, Palette.Steam)
+		hurtPlayersIn(center, Tuning.shakeRadius + 2, Tuning.shakeDamage, function(at: Vector3)
+			local away = flat(at - center)
+			local dir = if away.Magnitude > 0.1 then away.Unit else -forward(self)
+			return dir * knock + Vector3.new(0, knock * 0.6, 0)
+		end)
+	end
+end
+
+local function startAction(self: Colossus, kind: ActionKind)
+	local windup = if kind == "Stomp"
+		then Tuning.stompWindupSeconds
+		elseif kind == "Swipe" then Tuning.swipeWindupSeconds
+		else Tuning.shakeWindupSeconds
+	self.action = {
+		kind = kind,
+		t = 0,
+		windup = windup,
+		strike = if kind == "Swipe" then 0.22 else 0.15,
+		recover = 0.6,
+		hitDone = false,
+	}
+	for _, eye in self.rig.eyes do
+		eye.Color = Color3.fromRGB(255, 230, 160) -- eyes flare as a telegraph
+	end
+	if kind == "Shake" then
+		for _, vent in self.rig.vents do
+			vent.Rate = 30
+		end
+	end
+end
+
+local function finishAction(self: Colossus)
+	self.action = nil
+	local armHurt = self.crippled.LeftArm or self.crippled.RightArm
+	self.cooldown = Tuning.attackCooldownSeconds * (if armHurt then 1.5 else 1)
+	for _, eye in self.rig.eyes do
+		eye.Color = Palette.Glow
+	end
+	for _, vent in self.rig.vents do
+		vent.Rate = 4
+	end
+end
+
+-- Fills `pose` with joint rotations for the current attack.
+local function actionPose(action: Action, pose: { [string]: CFrame })
+	local t = action.t
+	local w = ease(t / action.windup)
+	local s = math.clamp((t - action.windup) / action.strike, 0, 1)
+	local r = ease((t - action.windup - action.strike) / action.recover)
+	if action.kind == "Stomp" then
+		local lift = if t < action.windup then w else (1 - s)
+		pose.RightThigh = CFrame.Angles(1.1 * lift, 0, 0)
+		pose.RightShin = CFrame.Angles(-1.5 * lift, 0, 0)
+		pose.Torso = CFrame.Angles(0.15 * lift - 0.12 * (1 - r) * s, 0, 0)
+		pose.LeftUpperArm = CFrame.Angles(0, 0, -0.5 * lift)
+		pose.RightUpperArm = CFrame.Angles(0, 0, 0.5 * lift)
+	elseif action.kind == "Swipe" then
+		local raise, roll, twist
+		if t < action.windup then
+			raise, roll, twist = 1.0 * w, 1.4 * w, -0.35 * w
+		elseif s < 1 then
+			raise, roll, twist = 1.0 + 0.6 * s, 1.4 - 2.0 * s, -0.35 + 0.7 * s
+		else
+			raise, roll, twist = 1.6 * (1 - r), -0.6 * (1 - r), 0.35 * (1 - r)
+		end
+		pose.RightUpperArm = CFrame.Angles(raise, 0, roll)
+		pose.RightForearm = CFrame.Angles(0.5 * math.min(raise, 1), 0, 0)
+		pose.Torso = CFrame.Angles(-0.15, twist, 0)
+	else
+		local tremble = if t < action.windup then w else 1 - r
+		local jitter = math.sin(t * 40) * 0.05 * tremble
+		pose.Torso = CFrame.Angles(-0.3 * tremble + jitter, math.sin(t * 33) * 0.06 * tremble, 0)
+		pose.LeftUpperArm = CFrame.Angles(0.4 * tremble, 0, -1.1 * tremble)
+		pose.RightUpperArm = CFrame.Angles(0.4 * tremble, 0, 1.1 * tremble)
+		pose.Head = CFrame.Angles(0.4 * tremble, 0, 0)
+	end
+end
+
+local function walkPose(self: Colossus, pose: { [string]: CFrame })
+	local swing = math.sin(self.phase) * 0.5 * self.moveBlend
+	local lift = self.moveBlend * 0.8
+	local breathe = math.sin(self.time * 1.6) * 0.03
+	pose.Torso = CFrame.Angles(-0.18 + breathe, math.sin(self.phase) * 0.08 * self.moveBlend, 0)
+	pose.Head = CFrame.Angles(0.12 - breathe, 0, 0)
+	pose.LeftThigh = CFrame.Angles(swing, 0, 0)
+	pose.RightThigh = CFrame.Angles(-swing, 0, 0)
+	pose.LeftShin = CFrame.Angles(-math.max(0, math.cos(self.phase)) * lift, 0, 0)
+	pose.RightShin = CFrame.Angles(-math.max(0, -math.cos(self.phase)) * lift, 0, 0)
+	pose.LeftUpperArm = CFrame.Angles(-swing * 0.7, 0, -0.08)
+	pose.RightUpperArm = CFrame.Angles(swing * 0.7, 0, 0.08)
+	pose.LeftForearm = CFrame.Angles(0.3, 0, 0)
+	pose.RightForearm = CFrame.Angles(0.3, 0, 0)
+end
+
+local function applyPose(self: Colossus, pose: { [string]: CFrame })
+	for name, motor in self.rig.joints do
+		motor.C0 = self.rig.baseC0[name] * (pose[name] or CFrame.identity)
+	end
+end
+
+local function clampToRoam(self: Colossus, position: Vector3): Vector3
+	return Vector3.new(
+		math.clamp(position.X, self.roamMin.X, self.roamMax.X),
+		self.roamMin.Y,
+		math.clamp(position.Z, self.roamMin.Z, self.roamMax.Z)
+	)
+end
+
+local function stepDead(self: Colossus, dt: number)
+	self.deadTime += dt
+	local fall = ease(self.deadTime / 2.5)
+	self.rig.root.CFrame = CFrame.new(self.position)
+		* CFrame.Angles(0, self.yaw, 0)
+		* CFrame.Angles(-1.35 * fall, 0, 0)
+		* CFrame.new(0, HIP_HEIGHT * (1 - 0.75 * fall), 0)
+	local pose = {
+		LeftThigh = CFrame.Angles(1.2 * fall, 0, 0),
+		RightThigh = CFrame.Angles(1.0 * fall, 0, 0),
+		LeftShin = CFrame.Angles(-1.4 * fall, 0, 0),
+		RightShin = CFrame.Angles(-1.2 * fall, 0, 0),
+		LeftUpperArm = CFrame.Angles(1.6 * fall, 0, -0.4 * fall),
+		RightUpperArm = CFrame.Angles(1.4 * fall, 0, 0.5 * fall),
+		Head = CFrame.Angles(0.5 * fall, 0, 0),
+	}
+	applyPose(self, pose)
+end
+
+function Colossus.step(self: Colossus, dt: number)
+	self.time += dt
+	if self.dead then
+		stepDead(self, dt)
+		return
+	end
+	self.cooldown = math.max(0, self.cooldown - dt)
+
+	local pose: { [string]: CFrame } = {}
+	local speed = 0
+	local target = nearestTarget(self)
+
+	if #riders(self) > 0 then
+		self.riderTime += dt
+	else
+		self.riderTime = 0
+	end
+
+	if not self.action and self.cooldown <= 0 then
+		if self.riderTime > Tuning.riderSecondsBeforeShake then
+			startAction(self, "Shake")
+		elseif target then
+			local offset = flat(target.Position - self.position)
+			local distance = offset.Magnitude
+			local facing = if distance > 0.1 then forward(self):Dot(offset.Unit) else 1
+			local low = target.Position.Y < self.position.Y + HIP_HEIGHT
+			if distance < Tuning.stompRange and facing > math.cos(math.rad(75)) and low then
+				startAction(self, "Stomp")
+			elseif distance < Tuning.swipeRange and facing > math.cos(math.rad(55)) then
+				startAction(self, "Swipe")
+			end
+		end
+	end
+
+	local action = self.action
+	if action then
+		action.t += dt
+		if not action.hitDone and action.t >= action.windup + action.strike then
+			action.hitDone = true
+			impact(self, action.kind)
+		end
+		if action.t >= action.windup + action.strike + action.recover then
+			finishAction(self)
+		end
+	else
+		-- Walk toward the target, or wander around the lot.
+		local goal: Vector3? = if target then target.Position else self.wanderGoal
+		self.wanderTimer -= dt
+		if not target and (not goal or self.wanderTimer <= 0 or flat(goal - self.position).Magnitude < 8) then
+			goal = Vector3.new(
+				rng:NextNumber(self.roamMin.X, self.roamMax.X),
+				self.roamMin.Y,
+				rng:NextNumber(self.roamMin.Z, self.roamMax.Z)
+			)
+			self.wanderGoal = goal
+			self.wanderTimer = rng:NextNumber(6, 12)
+		end
+		if goal then
+			local offset = flat(goal - self.position)
+			if offset.Magnitude > 0.5 then
+				local desired = math.atan2(-offset.X, -offset.Z)
+				local diff = (desired - self.yaw + math.pi) % (2 * math.pi) - math.pi
+				local turn = Tuning.turnSpeed * dt
+				self.yaw += math.clamp(diff, -turn, turn)
+				local stopAt = if target then Tuning.stompRange * 0.6 else 4
+				if offset.Magnitude > stopAt and math.abs(diff) < math.rad(70) then
+					local legHurt = self.crippled.LeftLeg or self.crippled.RightLeg
+					speed = if legHurt then Tuning.crippledWalkSpeed else Tuning.walkSpeed
+				end
+			end
+		end
+	end
+
+	self.position = clampToRoam(self, self.position + forward(self) * speed * dt)
+	local targetBlend = if speed > 0 then 1 else 0
+	self.moveBlend += (targetBlend - self.moveBlend) * math.min(1, dt * 4)
+	self.phase += dt * speed * 0.32
+
+	walkPose(self, pose)
+	if action then
+		actionPose(action, pose)
+	end
+	local bob = math.abs(math.sin(self.phase)) * 0.6 * self.moveBlend
+	self.rig.root.CFrame = CFrame.new(self.position + Vector3.new(0, HIP_HEIGHT - bob, 0))
+		* CFrame.Angles(0, self.yaw, 0)
+	applyPose(self, pose)
+end
+
+local function shiftCore(self: Colossus): string
+	local options = {}
+	for _, spot in Tuning.coreSpots do
+		if spot ~= self.coreSpot then
+			table.insert(options, spot)
+		end
+	end
+	local spot = options[rng:NextInteger(1, #options)]
+	self.coreSpot = spot
+	self.rig.coreWeld.C0 = ColossusModel.CORE_SPOTS[spot]
+	self.rig.model:SetAttribute("CoreSpot", spot)
+	for _, vent in self.rig.vents do
+		vent:Emit(25)
+	end
+	return spot
+end
+
+local function cripple(self: Colossus, limb: string)
+	self.crippled[limb] = true
+	for _, part in self.rig.limbParts[limb] do
+		part.Color = part.Color:Lerp(Palette.Soot, 0.45)
+	end
+	local smoke = Instance.new("Smoke")
+	smoke.Color = Palette.Soot
+	smoke.Size = 4
+	smoke.RiseVelocity = 6
+	smoke.Parent = self.rig.limbParts[limb][1]
+	local names = {}
+	for name in self.crippled do
+		table.insert(names, name)
+	end
+	table.sort(names)
+	self.rig.model:SetAttribute("Crippled", table.concat(names, ","))
+end
+
+local function die(self: Colossus)
+	self.dead = true
+	self.deadTime = 0
+	self.action = nil
+	local core = self.rig.core
+	local blast = Instance.new("Explosion")
+	blast.Position = core.Position
+	blast.BlastPressure = 0
+	blast.BlastRadius = 12
+	blast.DestroyJointRadiusPercent = 0
+	blast.Parent = workspace
+	core.Color = Palette.Soot
+	core.Material = Enum.Material.Slate
+	for _, eye in self.rig.eyes do
+		eye.Color = Palette.Soot
+		eye.Material = Enum.Material.Slate
+	end
+	for _, vent in self.rig.vents do
+		vent.Rate = 15
+	end
+	local light = core:FindFirstChildOfClass("PointLight")
+	if light then
+		light.Enabled = false
+	end
+end
+
+-- Applies a hit on `part` and returns what happened, or nil if the giant is already down.
+function Colossus.damage(
+	self: Colossus,
+	part: BasePart,
+	base: number,
+	kind: CombatMath.DamageKind
+): DamageResult?
+	if self.dead then
+		return nil
+	end
+	local region = (part:GetAttribute("Region") :: string?) or "Body"
+	local zone: CombatMath.Zone = if region == "Core"
+		then "Core"
+		elseif self.rig.limbParts[region] then "Limb"
+		else "Body"
+	local dealt = CombatMath.colossusDamage(base, kind, zone)
+	local result: DamageResult = { dealt = dealt, zone = zone, killed = false }
+
+	if zone == "Limb" and not self.crippled[region] then
+		self.limbDamage[region] = (self.limbDamage[region] or 0) + base
+		if self.limbDamage[region] >= Tuning.limbCrippleDamage then
+			cripple(self, region)
+			result.crippled = region
+		end
+	end
+
+	self.health = math.max(0, self.health - dealt)
+	self.damageSinceShift += dealt
+	self.rig.model:SetAttribute("Health", self.health)
+
+	if self.health <= 0 then
+		result.killed = true
+		die(self)
+	elseif self.damageSinceShift >= Tuning.maxHealth * Tuning.coreShiftHealthFraction then
+		self.damageSinceShift = 0
+		result.coreShiftedTo = shiftCore(self)
+	end
+	return result
+end
+
+function Colossus.destroy(self: Colossus)
+	self.rig.model:Destroy()
+end
+
+return Colossus
