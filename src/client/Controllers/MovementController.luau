@@ -1,0 +1,437 @@
+--!strict
+-- MovementController: on-foot omni-movement. Sprint in any direction (Shift), crouch (C or
+-- Ctrl), slide (crouch while sprinting), dive (hold crouch while sprinting, or crouch in the
+-- air during a sprint jump), and mantle (jump at a ledge). While the Skyhook Rig is flying,
+-- the Rig owns movement and this controller stays out of the way.
+--
+-- Poses are faked by tilting and lowering the root joint until real animations land, so other
+-- players do not see them yet.
+local ContextActionService = game:GetService("ContextActionService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local Combat = require(ReplicatedStorage.Shared.Config.Combat)
+
+local Tuning = Combat.Movement
+local WALK_SPEED = Combat.Soldier.walkSpeed
+local player = Players.LocalPlayer
+
+type State = "Walk" | "Sprint" | "Crouch" | "Slide" | "Dive" | "Prone" | "Mantle"
+
+type Body = {
+	character: Model,
+	humanoid: Humanoid,
+	root: BasePart,
+	rootJoint: Motor6D?,
+	baseC0: CFrame,
+	isR15: boolean,
+}
+
+type Mantle = {
+	from: Vector3,
+	top: Vector3, -- root position level with the ledge, still in front of it
+	finish: Vector3, -- root position standing on the ledge
+	yaw: CFrame,
+	t: number,
+}
+
+local POSES: { [string]: CFrame } = {
+	Walk = CFrame.identity,
+	Sprint = CFrame.Angles(-0.12, 0, 0),
+	Crouch = CFrame.new(0, -1.1, 0) * CFrame.Angles(-0.25, 0, 0),
+	Slide = CFrame.new(0, -1.7, 0) * CFrame.Angles(0.85, 0, 0),
+	Dive = CFrame.new(0, -0.6, 0) * CFrame.Angles(-1.2, 0, 0),
+	Prone = CFrame.new(0, -2.2, 0) * CFrame.Angles(-1.45, 0, 0),
+	Mantle = CFrame.Angles(-0.35, 0, 0),
+}
+
+local MovementController = {
+	state = "Walk" :: State,
+	stateTime = 0,
+	sprintHeld = false,
+	sprintToggled = false, -- gamepad L3 toggles sprint
+	crouchHeld = false, -- also read by RigController (crouch while flying pulls you down)
+	jumpHeld = false,
+	crouchToggled = false,
+	lastSlideEnd = 0,
+	slideDirection = Vector3.zero,
+	diveDirection = Vector3.zero,
+	mantle = nil :: Mantle?,
+	body = nil :: Body?,
+	pose = CFrame.identity,
+}
+type Self = typeof(MovementController)
+
+local controllers: { [string]: any }
+local playerControls: any = nil
+
+local function setControls(enabled: boolean)
+	if not playerControls then
+		local ok, module = pcall(function()
+			local scripts = player:WaitForChild("PlayerScripts")
+			return (require :: any)(scripts:WaitForChild("PlayerModule"))
+		end)
+		if ok and module then
+			playerControls = module:GetControls()
+		end
+	end
+	if playerControls then
+		if enabled then
+			playerControls:Enable()
+		else
+			playerControls:Disable()
+		end
+	end
+end
+
+local function flat(v: Vector3): Vector3
+	local f = Vector3.new(v.X, 0, v.Z)
+	return if f.Magnitude > 1e-3 then f.Unit else Vector3.zero
+end
+
+local function rigBusy(): boolean
+	return controllers.RigController:IsBusy()
+end
+
+function MovementController._enter(self: Self, state: State)
+	local previous = self.state
+	self.state = state
+	self.stateTime = 0
+	local body = self.body
+	if not body then
+		return
+	end
+	local locked = state == "Slide" or state == "Dive" or state == "Mantle"
+	local wasLocked = previous == "Slide" or previous == "Dive" or previous == "Mantle"
+	if locked ~= wasLocked then
+		setControls(not locked)
+	end
+	if previous == "Slide" then
+		self.lastSlideEnd = os.clock()
+	end
+	controllers.CameraController.turnBody = state ~= "Mantle"
+end
+
+-- Where the move keys point, flattened; falls back to the camera's facing.
+function MovementController._moveOrFacing(self: Self): Vector3
+	local body = self.body
+	local move = if body then flat(body.humanoid.MoveDirection) else Vector3.zero
+	if move.Magnitude > 0 then
+		return move
+	end
+	return flat(workspace.CurrentCamera.CFrame.LookVector)
+end
+
+function MovementController._startSlide(self: Self)
+	self.slideDirection = self:_moveOrFacing()
+	self:_enter("Slide")
+end
+
+function MovementController._startDive(self: Self, direction: Vector3)
+	local body = self.body
+	if not body then
+		return
+	end
+	self.diveDirection = direction
+	self:_enter("Dive")
+	body.humanoid:ChangeState(Enum.HumanoidStateType.Freefall)
+	body.root.AssemblyLinearVelocity = direction * Tuning.diveSpeed + Vector3.new(0, Tuning.diveUpSpeed, 0)
+end
+
+-- Looks for a ledge in front of the soldier and starts climbing it. Returns true if it did.
+function MovementController.TryMantle(self: Self): boolean
+	local body = self.body
+	if not body or self.state == "Mantle" or self.state == "Dive" or body.humanoid.Health <= 0 then
+		return false
+	end
+	if next(controllers.RigController.hooks) ~= nil then
+		return false
+	end
+	local root = body.root
+	local forward = self:_moveOrFacing()
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local exclude: { Instance } = { body.character }
+	local effects = workspace:FindFirstChild("Effects")
+	if effects then
+		table.insert(exclude, effects)
+	end
+	params.FilterDescendantsInstances = exclude
+	params.RespectCanCollide = true
+
+	local legs = if body.isR15 then body.humanoid.HipHeight else 2
+	local rootAboveFeet = root.Size.Y / 2 + legs
+	local feetY = root.Position.Y - rootAboveFeet
+
+	-- 1. A wall within reach, checked from knee height up to the head.
+	local wall: RaycastResult? = nil
+	for _, height in { 1.2, 2.6, 4.2 } do
+		local origin = Vector3.new(root.Position.X, feetY + height, root.Position.Z)
+		local hit = workspace:Raycast(origin, forward * Tuning.mantleReach, params)
+		if hit and math.abs(hit.Normal.Y) < 0.5 then
+			wall = hit
+			break
+		end
+	end
+	if not wall then
+		return false
+	end
+	-- 2. The top of that wall, found by casting down just past its face.
+	local inward = -flat(wall.Normal)
+	local probeX = wall.Position + inward * 1.2
+	local probeTop = Vector3.new(probeX.X, feetY + Tuning.mantleMaxHeight + 0.5, probeX.Z)
+	local ledge = workspace:Raycast(probeTop, Vector3.new(0, -(Tuning.mantleMaxHeight + 0.5), 0), params)
+	if not ledge or ledge.Normal.Y < 0.7 then
+		return false
+	end
+	local height = ledge.Position.Y - feetY
+	if height < Tuning.mantleMinHeight or height > Tuning.mantleMaxHeight then
+		return false
+	end
+	-- 3. Room to stand up there.
+	local standAt = ledge.Position + inward * 0.6
+	if
+		workspace:Raycast(standAt + Vector3.new(0, 0.2, 0), Vector3.new(0, rootAboveFeet + 2.5, 0), params)
+	then
+		return false
+	end
+
+	if controllers.RigController:IsFlying() then
+		controllers.RigController:_setFlying(false)
+	end
+	local finish = standAt + Vector3.new(0, rootAboveFeet + 0.1, 0)
+	self.mantle = {
+		from = root.Position,
+		top = Vector3.new(root.Position.X, finish.Y, root.Position.Z),
+		finish = finish,
+		yaw = CFrame.lookAt(Vector3.zero, inward).Rotation,
+		t = 0,
+	}
+	self:_enter("Mantle")
+	return true
+end
+
+function MovementController._step(self: Self, dt: number)
+	local body = self.body
+	if not body or not body.root.Parent then
+		return
+	end
+	local humanoid = body.humanoid
+	local root = body.root
+	if humanoid.Health <= 0 then
+		return
+	end
+	self.stateTime += dt
+	local grounded = humanoid.FloorMaterial ~= Enum.Material.Air
+	local moving = humanoid.MoveDirection.Magnitude > 0.1
+	local state = self.state
+
+	-- The Rig owns movement while it flies; drop back to walking.
+	if rigBusy() and state ~= "Walk" and state ~= "Mantle" then
+		self:_enter("Walk")
+		state = "Walk"
+	end
+
+	if state == "Slide" then
+		local t = math.clamp(self.stateTime / Tuning.slideSeconds, 0, 1)
+		humanoid.WalkSpeed = Tuning.slideSpeed + (Tuning.slideEndSpeed - Tuning.slideSpeed) * t
+		humanoid:Move(self.slideDirection, false)
+		if
+			self.crouchHeld
+			and self.stateTime >= Tuning.holdToDiveSeconds
+			and self.stateTime < Tuning.holdToDiveSeconds + dt * 1.5
+		then
+			self:_startDive(self.slideDirection) -- held crouch: turn the slide into a dive
+		elseif self.stateTime >= Tuning.slideSeconds or not grounded then
+			self:_enter(if self.crouchHeld or self.crouchToggled then "Crouch" else "Walk")
+		end
+	elseif state == "Dive" then
+		humanoid.WalkSpeed = Tuning.diveSpeed
+		humanoid:Move(self.diveDirection, false)
+		if grounded and self.stateTime > 0.15 then
+			self:_enter("Prone")
+		end
+	elseif state == "Prone" then
+		humanoid.WalkSpeed = Tuning.proneSpeed
+		if self.stateTime >= Tuning.proneAfterDiveSeconds then
+			self:_enter(if self.crouchHeld or self.crouchToggled then "Crouch" else "Walk")
+		end
+	elseif state == "Mantle" then
+		local m = self.mantle
+		if not m then
+			self:_enter("Walk")
+		else
+			m.t += dt / Tuning.mantleSeconds
+			local t = math.clamp(m.t, 0, 1)
+			local position
+			if t < 0.6 then
+				local a = t / 0.6
+				position = m.from:Lerp(m.top, 1 - (1 - a) * (1 - a))
+			else
+				position = m.top:Lerp(m.finish, (t - 0.6) / 0.4)
+			end
+			root.CFrame = CFrame.new(position) * m.yaw
+			root.AssemblyLinearVelocity = Vector3.zero
+			if t >= 1 then
+				self.mantle = nil
+				self:_enter("Walk")
+			end
+		end
+	else
+		-- Walk, Sprint and Crouch.
+		local sprinting = (self.sprintHeld or self.sprintToggled) and moving and not self.crouchToggled
+		if controllers.CameraController:IsAiming() then
+			sprinting = false
+		end
+		if not moving then
+			self.sprintToggled = false
+		end
+		local want: State = if self.crouchToggled then "Crouch" elseif sprinting then "Sprint" else "Walk"
+		if want ~= state then
+			self:_enter(want)
+		end
+		humanoid.WalkSpeed = if want == "Crouch"
+			then Tuning.crouchSpeed
+			elseif want == "Sprint" then Tuning.sprintSpeed
+			else WALK_SPEED
+		-- Holding jump in the air against a ledge climbs it.
+		if not grounded and self.jumpHeld and moving and not rigBusy() then
+			self:TryMantle()
+		end
+	end
+
+	-- Camera and pose follow the state.
+	local camera = controllers.CameraController
+	local s = self.state
+	camera.drop = (Tuning.cameraDrop :: any)[s] or 0
+	camera.roll = if s == "Slide" then 0.07 else 0
+	camera.fovBonus = if s == "Sprint"
+		then Tuning.sprintFovBonus
+		elseif s == "Slide" or s == "Dive" then Tuning.sprintFovBonus * 1.6
+		else 0
+	self.pose = self.pose:Lerp(POSES[s] or CFrame.identity, math.min(1, dt * 14))
+	if body.rootJoint and body.rootJoint.Parent then
+		body.rootJoint.C0 = self.pose * body.baseC0
+	end
+end
+
+function MovementController._onCrouch(self: Self, began: boolean)
+	self.crouchHeld = began
+	if not began then
+		return
+	end
+	local body = self.body
+	if not body or rigBusy() then
+		return
+	end
+	local grounded = body.humanoid.FloorMaterial ~= Enum.Material.Air
+	local state = self.state
+	if state == "Sprint" and grounded and os.clock() - self.lastSlideEnd > Tuning.slideCooldown then
+		self.crouchToggled = false
+		self:_startSlide()
+	elseif state == "Sprint" and not grounded then
+		self:_startDive(self:_moveOrFacing())
+	elseif state == "Walk" or state == "Crouch" or state == "Sprint" then
+		self.crouchToggled = not self.crouchToggled
+	elseif state == "Prone" then
+		self.crouchToggled = true
+	end
+end
+
+function MovementController._onCharacter(self: Self, character: Model)
+	self.body = nil
+	self.mantle = nil
+	self.state = "Walk"
+	self.crouchToggled = false
+	self.sprintToggled = false
+	self.pose = CFrame.identity
+	setControls(true)
+	local humanoid = character:WaitForChild("Humanoid", 10)
+	local root = character:WaitForChild("HumanoidRootPart", 10)
+	if not humanoid or not humanoid:IsA("Humanoid") or not root or not root:IsA("BasePart") then
+		return
+	end
+	local isR15 = humanoid.RigType == Enum.HumanoidRigType.R15
+	local joint: Instance? = nil
+	if isR15 then
+		local lower = character:WaitForChild("LowerTorso", 5)
+		joint = lower and lower:FindFirstChild("Root")
+	else
+		joint = root:FindFirstChild("RootJoint")
+	end
+	local rootJoint = if joint and joint:IsA("Motor6D") then joint else nil
+	self.body = {
+		character = character,
+		humanoid = humanoid,
+		root = root,
+		rootJoint = rootJoint,
+		baseC0 = if rootJoint then rootJoint.C0 else CFrame.identity,
+		isR15 = isR15,
+	}
+	humanoid.Died:Connect(function()
+		setControls(true)
+	end)
+end
+
+function MovementController.Init(_self: Self, all: { [string]: any })
+	controllers = all
+end
+
+function MovementController.Start(self: Self)
+	ContextActionService:BindAction("Sprint", function(_, state, input: InputObject)
+		local began = state == Enum.UserInputState.Begin
+		if input.KeyCode == Enum.KeyCode.ButtonL3 then
+			if began then
+				self.sprintToggled = not self.sprintToggled
+			end
+		else
+			self.sprintHeld = began
+		end
+		-- In the air, the same key fires a steam dash.
+		if began and self.body and self.body.humanoid.FloorMaterial == Enum.Material.Air then
+			controllers.RigController:AirDash()
+		end
+		return Enum.ContextActionResult.Sink
+	end, false, Enum.KeyCode.LeftShift, Enum.KeyCode.ButtonL3)
+
+	ContextActionService:BindAction("Crouch", function(_, state)
+		if state == Enum.UserInputState.Begin then
+			self:_onCrouch(true)
+		elseif state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel then
+			self:_onCrouch(false)
+		end
+		return Enum.ContextActionResult.Sink
+	end, false, Enum.KeyCode.C, Enum.KeyCode.LeftControl, Enum.KeyCode.ButtonB)
+
+	-- Jump: climbs a ledge when there is one, cancels a slide, otherwise jumps as usual.
+	ContextActionService:BindActionAtPriority("MantleOrJump", function(_, state)
+		if state == Enum.UserInputState.Begin then
+			self.jumpHeld = true
+			if not rigBusy() and self:TryMantle() then
+				return Enum.ContextActionResult.Sink
+			end
+			if self.state == "Slide" or self.state == "Prone" or self.state == "Crouch" then
+				self.crouchToggled = false
+				self:_enter("Walk")
+			end
+		elseif state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel then
+			self.jumpHeld = false
+		end
+		return Enum.ContextActionResult.Pass
+	end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.Space, Enum.KeyCode.ButtonA)
+
+	player.CharacterAdded:Connect(function(character)
+		self:_onCharacter(character)
+	end)
+	if player.Character then
+		task.spawn(function()
+			self:_onCharacter(player.Character :: Model)
+		end)
+	end
+	RunService.Heartbeat:Connect(function(dt: number)
+		self:_step(dt)
+	end)
+end
+
+return MovementController

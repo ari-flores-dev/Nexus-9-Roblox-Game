@@ -126,6 +126,9 @@ function Gear.equip(character: Model): boolean
 	carbine(model, hand, grip)
 	rig(model, back, hip, isR15)
 	model.Parent = character
+	if not character:FindFirstChild("InkOutline") then
+		Build.outline(character, 0.6)
+	end
 	return true
 end
 

@@ -66,6 +66,7 @@ local function build(parent: Instance, base: CFrame): Model
 	humanoid.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOn
 	humanoid.Parent = model
 
+	Build.outline(model, 0.5)
 	model.PrimaryPart = root
 	model.Parent = parent
 

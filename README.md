@@ -4,7 +4,7 @@ A steampunk, WW1-inspired team shooter for Roblox: grapple across a rail city wi
 fight over objectives, earn Battle Points, and spend them on flamethrowers, landship tanks, zeppelins,
 heroes, or turning into a giant Colossus.
 
-Design doc: see [docs/DESIGN.md](docs/DESIGN.md).
+Design doc: see [docs/DESIGN.md](docs/DESIGN.md). Art direction: [docs/ART_DIRECTION.md](docs/ART_DIRECTION.md).
 
 ## Setup
 
@@ -21,15 +21,21 @@ in edit mode. Press **Play** (F5) in Studio to see them.
 
 | Action | Keys |
 | --- | --- |
-| Move / look | WASD / mouse |
+| Move / look | WASD / mouse (move and sprint work in any direction) |
 | Fire / aim | Left click / right click |
+| Sprint / crouch | Shift / C or Ctrl |
+| Slide / dive | C while sprinting (hold it to dive) |
+| Mantle | Space at a ledge, or hold Space while jumping at one |
 | Skyhook left / right | Q / E (hold to stay hooked, release to let go) |
 | Reel in and boost | Space (hold) while hooked or in the air |
+| Air control | WASD steers along the camera: look up or down to climb or drop |
+| Steam dash / dive down | Shift / C while in the air |
 | Rivet Lance | F (hits much harder at speed; 5x on the Boiler Core) |
 | Reload / swap shoulder | R / middle mouse |
 | Free the cursor / hide help | Left Alt / H |
 
-Gamepad works too: sticks, RT fire, LT aim, LB / RB hooks, A boost, X reload, R3 lance.
+Gamepad: sticks, RT fire, LT aim, L3 sprint, B crouch / slide, LB / RB hooks, A jump and boost,
+X reload, R3 lance, D-pad right swaps shoulder.
 
 Things to try: shoot the training dummies by the trenches, swing between the cranes over the
 freight lot, then hook onto the Colossus's back, boost in and hit the glowing Boiler Core with

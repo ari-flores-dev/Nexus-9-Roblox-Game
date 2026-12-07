@@ -50,8 +50,8 @@ return table.freeze({
 	}),
 	Rig = table.freeze({
 		hookRange = 60, -- studs
-		hookCost = 5, -- Steam per hook shot
-		boostCostPerSecond = 25,
+		hookCost = 2.5, -- Steam per hook shot (halved after the first playtest)
+		boostCostPerSecond = 12.5, -- halved after the first playtest
 		groundRefillPerSecond = 10,
 		maxSpeed = 120, -- studs per second; the server corrects anything faster
 		airborneSpreadMultiplier = 1.3,
@@ -61,7 +61,12 @@ return table.freeze({
 		minRopeLength = 3,
 		boostAcceleration = 70, -- studs/s² while hooked
 		airBoostAcceleration = 35, -- studs/s² while flying without a hook
-		steerAcceleration = 30,
+		steerAcceleration = 45, -- camera-relative 3D steering while hooked or flying
+		airSteerAcceleration = 32, -- the same without a hook: sideways, up and down
+		diveAcceleration = 60, -- holding crouch while flying pulls you down
+		airDashSpeed = 45, -- Shift in the air: a steam burst toward where you are steering
+		airDashCost = 10,
+		airDashCooldown = 0.6,
 		gravity = 150, -- a little lower than Roblox's 196.2 so swings feel floaty
 		supplyCrateRadius = 10,
 		serverSpeedTolerance = 1.35,
@@ -93,6 +98,25 @@ return table.freeze({
 		coreShiftHealthFraction = 0.3,
 		coreSpots = table.freeze({ "Neck", "Chest", "LeftShoulder", "RightShoulder", "LowerBack" }),
 		respawnSeconds = 20,
+	}),
+	Movement = table.freeze({
+		sprintSpeed = 27, -- sprint works in every direction, not only forward
+		crouchSpeed = 9,
+		proneSpeed = 4,
+		slideSpeed = 40, -- starting speed of a slide; it slows to slideEndSpeed
+		slideEndSpeed = 14,
+		slideSeconds = 0.75,
+		slideCooldown = 0.35,
+		holdToDiveSeconds = 0.18, -- hold crouch this long during a sprint to dive instead of slide
+		diveSpeed = 38,
+		diveUpSpeed = 26,
+		proneAfterDiveSeconds = 0.55,
+		mantleMinHeight = 2, -- ledge height above your feet, in studs
+		mantleMaxHeight = 8.5,
+		mantleReach = 3.5,
+		mantleSeconds = 0.32,
+		cameraDrop = table.freeze({ Crouch = 1.4, Slide = 2.1, Prone = 2.7, Dive = 1.2 }),
+		sprintFovBonus = 6,
 	}),
 	Hero = table.freeze({
 		maxHealth = 1000,

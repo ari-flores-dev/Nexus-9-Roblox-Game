@@ -285,6 +285,57 @@ local function waterTower(parent: Instance, position: Vector3)
 	return model
 end
 
+-- A stylized tree: a leaning trunk and soft clusters of leaf balls, two greens for shading.
+local function tree(parent: Instance, position: Vector3, scale: number)
+	local model = Build.model("Tree", parent)
+	local lean = CFrame.Angles(math.rad(4), 0, math.rad(-3))
+	local trunkHeight = 14 * scale
+	Build.part(
+		model,
+		Vector3.new(1.6 * scale, trunkHeight, 1.6 * scale),
+		CFrame.new(position) * lean * CFrame.new(0, trunkHeight / 2, 0),
+		Palette.Bark,
+		M.Wood
+	)
+	local crown = (CFrame.new(position) * lean * CFrame.new(0, trunkHeight, 0)).Position
+	local clusters: { { offset: Vector3, size: number, color: Color3 } } = {
+		{ offset = Vector3.new(0, 2, 0), size = 11, color = Palette.Leaf },
+		{ offset = Vector3.new(4, 0, 2), size = 8, color = Palette.Leaf },
+		{ offset = Vector3.new(-4, -0.5, -1), size = 8, color = Palette.Leaf },
+		{ offset = Vector3.new(1, 4.5, -2), size = 7, color = Palette.LeafLight },
+		{ offset = Vector3.new(-2, 3.5, 3), size = 6, color = Palette.LeafLight },
+	}
+	for _, c in clusters do
+		Build.ball(model, c.size * scale, CFrame.new(crown + c.offset * scale), c.color, M.Grass, {
+			CanCollide = false,
+		})
+	end
+	return model
+end
+
+-- A cloth banner hanging from a brass pole: saturated accent color against the brick.
+local function banner(parent: Instance, cframe: CFrame, color: Color3)
+	local model = Build.model("Banner", parent)
+	Build.cylinder(model, 9, 0.4, cframe * CFrame.new(0, 0, 0), Palette.Brass, M.Metal)
+	Build.part(model, Vector3.new(7, 12, 0.2), cframe * CFrame.new(0, -6.2, 0), color, M.Fabric, {
+		CanCollide = false,
+	})
+	Build.part(model, Vector3.new(7, 1, 0.25), cframe * CFrame.new(0, -11.4, 0), Palette.Brass, M.Fabric, {
+		CanCollide = false,
+	})
+	Build.part(
+		model,
+		Vector3.new(2.4, 2.4, 0.25),
+		cframe * CFrame.new(0, -5, -0.05) * CFrame.Angles(0, 0, math.rad(45)),
+		Palette.Parchment,
+		M.Fabric,
+		{
+			CanCollide = false,
+		}
+	)
+	return model
+end
+
 local function sandbags(parent: Instance, from: Vector3, count: number)
 	for i = 0, count - 1 do
 		for row = 0, 2 do
@@ -371,6 +422,34 @@ function Arena.build(parent: Instance): Info
 	smokestack(model, Vector3.new(230, 0, 90), 85, 9)
 	smokestack(model, Vector3.new(140, 0, -260), 75, 8)
 
+	-- Trees and banners: soft greens and saturated cloth against the industrial greys.
+	local trees: { { at: Vector3, scale: number } } = {
+		{ at = Vector3.new(-40, 0, 330), scale = 1.1 },
+		{ at = Vector3.new(45, 0, 335), scale = 1 },
+		{ at = Vector3.new(-150, 0, 285), scale = 1.3 },
+		{ at = Vector3.new(160, 0, 290), scale = 1.2 },
+		{ at = Vector3.new(-30, 0, -205), scale = 1 },
+		{ at = Vector3.new(210, 0, 260), scale = 1.4 },
+		{ at = Vector3.new(-215, 0, 120), scale = 1.2 },
+	}
+	for _, spot in trees do
+		tree(model, spot.at, spot.scale)
+	end
+	for _, side in { -1, 1 } do
+		local x = side * 200.6
+		for _, z in { -80, 0, 80 } do
+			local face = if side < 0 then math.pi / 2 else -math.pi / 2
+			banner(
+				model,
+				CFrame.new(x, 30, z) * CFrame.Angles(0, face, 0),
+				if z == 0 then Palette.Ribbon elseif side < 0 then Palette.Concord else Palette.Dominion
+			)
+		end
+	end
+	for _, x in { -12, 12 } do
+		banner(model, CFrame.new(x, 92, -277.6), Palette.Concord)
+	end
+
 	-- Trench line in front of spawn.
 	sandbags(model, Vector3.new(-60, 0, 270), 14)
 	sandbags(model, Vector3.new(16, 0, 270), 14)
@@ -409,12 +488,20 @@ function Arena.build(parent: Instance): Info
 	}
 end
 
--- Warm late-afternoon haze. Only adds effects that are not already in Lighting.
+-- Golden-hour light with cool shadows: grounded, semi-realistic materials under a painterly,
+-- anime-leaning grade (warm key light, blue-violet shade, soft bloom, light shafts).
+-- Only adds effects that are not already in Lighting. See docs/ART_DIRECTION.md.
 function Arena.light(lighting: Lighting)
-	lighting.ClockTime = 16.8
-	lighting.Brightness = 2.2
-	lighting.Ambient = Color3.fromRGB(70, 60, 55)
-	lighting.OutdoorAmbient = Color3.fromRGB(140, 120, 100)
+	lighting.ClockTime = 17.2
+	lighting.GeographicLatitude = 35
+	lighting.Brightness = 3
+	lighting.Ambient = Color3.fromRGB(58, 62, 92)
+	lighting.OutdoorAmbient = Color3.fromRGB(118, 124, 168)
+	lighting.ColorShift_Top = Color3.fromRGB(255, 214, 160)
+	lighting.ColorShift_Bottom = Color3.fromRGB(70, 80, 140)
+	lighting.EnvironmentDiffuseScale = 0.6
+	lighting.EnvironmentSpecularScale = 0.7
+	lighting.ShadowSoftness = 0.25
 	lighting.GlobalShadows = true
 
 	local function ensure(className: string, name: string): Instance
@@ -429,22 +516,40 @@ function Arena.light(lighting: Lighting)
 	end
 
 	local atmosphere = ensure("Atmosphere", "Nexus9Atmosphere") :: Atmosphere
-	atmosphere.Density = 0.36
-	atmosphere.Offset = 0.25
-	atmosphere.Color = Color3.fromRGB(199, 170, 130)
-	atmosphere.Decay = Color3.fromRGB(106, 90, 80)
-	atmosphere.Glare = 0.4
-	atmosphere.Haze = 1.8
+	atmosphere.Density = 0.3
+	atmosphere.Offset = 0.2
+	atmosphere.Color = Color3.fromRGB(255, 196, 150)
+	atmosphere.Decay = Color3.fromRGB(110, 120, 180)
+	atmosphere.Glare = 0.8
+	atmosphere.Haze = 1.4
 
 	local grade = ensure("ColorCorrectionEffect", "Nexus9Grade") :: ColorCorrectionEffect
-	grade.Saturation = -0.15
-	grade.Contrast = 0.08
-	grade.TintColor = Color3.fromRGB(255, 240, 222)
+	grade.Saturation = 0.12
+	grade.Contrast = 0.14
+	grade.Brightness = 0.02
+	grade.TintColor = Color3.fromRGB(255, 244, 232)
 
 	local bloom = ensure("BloomEffect", "Nexus9Bloom") :: BloomEffect
-	bloom.Intensity = 0.6
-	bloom.Size = 24
-	bloom.Threshold = 1.6
+	bloom.Intensity = 0.9
+	bloom.Size = 30
+	bloom.Threshold = 1.1
+
+	local rays = ensure("SunRaysEffect", "Nexus9SunRays") :: SunRaysEffect
+	rays.Intensity = 0.07
+	rays.Spread = 0.6
+
+	-- A soft blur on the far distance gives the painted-backdrop feel.
+	local depth = ensure("DepthOfFieldEffect", "Nexus9Depth") :: DepthOfFieldEffect
+	depth.FarIntensity = 0.18
+	depth.FocusDistance = 120
+	depth.InFocusRadius = 160
+	depth.NearIntensity = 0
+
+	local sky = ensure("Sky", "Nexus9Sky") :: Sky
+	sky.SunAngularSize = 16
+	sky.MoonAngularSize = 8
+	sky.StarCount = 0
+	sky.CelestialBodiesShown = true
 end
 
 return Arena

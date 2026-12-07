@@ -51,6 +51,7 @@ local RigController = {
 	body = nil :: Body?,
 	others = {} :: { [string]: Beam }, -- other players' cables
 	nearCrate = false,
+	lastDash = 0,
 }
 
 type Self = typeof(RigController)
@@ -202,6 +203,60 @@ function RigController.Fire(self: Self, side: Side)
 	hookRequest:FireServer(side, part, part.CFrame:PointToObjectSpace(hit.Position))
 end
 
+-- The move keys turned into a 3D direction: W follows the camera, so looking up or down
+-- while pressing W steers up or down. A and D steer sideways.
+function RigController._wishDirection(self: Self): Vector3
+	local body = self.body
+	if not body then
+		return Vector3.zero
+	end
+	local move = body.humanoid.MoveDirection
+	if move.Magnitude < 0.05 then
+		return Vector3.zero
+	end
+	local cf = workspace.CurrentCamera.CFrame
+	local flatLook = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
+	if flatLook.Magnitude < 0.01 then
+		flatLook = -Vector3.new(cf.UpVector.X, 0, cf.UpVector.Z)
+	end
+	flatLook = flatLook.Unit
+	local right = flatLook:Cross(Vector3.yAxis)
+	local wish = cf.LookVector * move:Dot(flatLook) + right * move:Dot(right)
+	return if wish.Magnitude > 0.01 then wish.Unit else Vector3.zero
+end
+
+-- Shift in the air: a quick steam burst toward where you are steering.
+function RigController.AirDash(self: Self): boolean
+	local body = self.body
+	if not body or body.humanoid.Health <= 0 then
+		return false
+	end
+	local airborne = self.flying or body.humanoid.FloorMaterial == Enum.Material.Air
+	local now = os.clock()
+	if not airborne or now - self.lastDash < Rig.airDashCooldown then
+		return false
+	end
+	if self.steam < Rig.airDashCost then
+		controllers.UIController:Notice("Out of Steam")
+		return false
+	end
+	self.lastDash = now
+	self.steam -= Rig.airDashCost
+	local wish = self:_wishDirection()
+	local direction = if wish.Magnitude > 0.1 then wish else workspace.CurrentCamera.CFrame.LookVector
+	self:_setFlying(true)
+	body.root.AssemblyLinearVelocity += direction * Rig.airDashSpeed
+	if body.steam then
+		body.steam:Emit(30)
+	end
+	return true
+end
+
+-- True while hooked or flying, when the Rig owns movement.
+function RigController.IsBusy(self: Self): boolean
+	return self.flying or next(self.hooks) ~= nil
+end
+
 function RigController._step(self: Self, dt: number)
 	local body = self.body
 	if not body or not body.root.Parent then
@@ -222,7 +277,8 @@ function RigController._step(self: Self, dt: number)
 	local mass = root.AssemblyMass
 	local camera = workspace.CurrentCamera
 	local look = camera.CFrame.LookVector
-	local move = body.humanoid.MoveDirection
+	local wish = self:_wishDirection()
+	local crouchHeld = controllers.MovementController.crouchHeld
 	local velocity = root.AssemblyLinearVelocity
 
 	local params = RaycastParams.new()
@@ -254,13 +310,21 @@ function RigController._step(self: Self, dt: number)
 			local thrust = if toward.Magnitude > 0.1 then toward.Unit * 0.65 + look * 0.35 else look
 			force += thrust.Unit * Rig.boostAcceleration * mass
 		end
-		force += move * Rig.steerAcceleration * mass
+		force += wish * Rig.steerAcceleration * mass
+		if crouchHeld then
+			force += Vector3.new(0, -Rig.diveAcceleration, 0) * mass
+		end
 	elseif self.flying then
 		if self.boostHeld and self.steam > 0 then
 			boosting = true
-			force += look * Rig.airBoostAcceleration * mass
+			local direction = if wish.Magnitude > 0.1 then wish.Unit else look
+			force += direction * Rig.airBoostAcceleration * mass
 		end
-		force += move * Rig.steerAcceleration * 0.6 * mass
+		-- Full 3D air control: steer sideways, and up or down by looking that way.
+		force += wish * Rig.airSteerAcceleration * mass
+		if crouchHeld then
+			force += Vector3.new(0, -Rig.diveAcceleration, 0) * mass
+		end
 		if grounded and velocity.Y <= 2 then
 			self:_setFlying(false)
 		end

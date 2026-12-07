@@ -29,10 +29,15 @@ local CORE_SPOT_NAMES: { [string]: string } = {
 }
 
 local CONTROLS = {
-	"WASD  move    Mouse  look",
+	"WASD  move (any direction)    Mouse  look",
 	"Left click  fire    Right click  aim",
+	"Shift  sprint    C / Ctrl  crouch",
+	"C while sprinting  slide (hold to dive)",
+	"Space at a ledge  mantle",
 	"Q / E  left / right Skyhook",
 	"Space (hold)  reel in and boost",
+	"In the air: WASD steers with the camera",
+	"   Shift  steam dash    C  dive down",
 	"F  Rivet Lance    R  reload",
 	"Middle mouse  swap shoulder",
 	"Left Alt  free the cursor    H  hide this",

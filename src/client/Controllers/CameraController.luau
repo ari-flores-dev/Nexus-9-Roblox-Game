@@ -23,6 +23,13 @@ local CameraController = {
 	gamepadLook = Vector2.zero,
 	currentSide = 1,
 	currentDistance = Tuning.distance,
+	-- Set by MovementController each frame.
+	drop = 0, -- studs to lower the camera (crouch, slide, prone)
+	roll = 0, -- radians of camera tilt (slides)
+	fovBonus = 0, -- extra FOV (sprint)
+	turnBody = true, -- false while sliding, diving or mantling, so the body keeps its heading
+	currentDrop = 0,
+	currentRoll = 0,
 }
 
 type Self = typeof(CameraController)
@@ -90,11 +97,13 @@ function CameraController._update(self: Self, dt: number)
 	-- Widen the view at high Rig speed so flying feels fast.
 	local speed = root.AssemblyLinearVelocity.Magnitude
 	local speedBonus = math.clamp((speed - 40) / 80, 0, 1) * Tuning.speedFovBonus
-	local wantFov = if self.aiming then Tuning.aimFov else Tuning.fov + speedBonus
+	local wantFov = if self.aiming then Tuning.aimFov else Tuning.fov + math.max(speedBonus, self.fovBonus)
 	camera.FieldOfView = lerp(camera.FieldOfView, wantFov, math.min(1, dt * 8))
 
+	self.currentDrop = lerp(self.currentDrop, self.drop, math.min(1, dt * 10))
+	self.currentRoll = lerp(self.currentRoll, self.roll, math.min(1, dt * 8))
 	local rotation = CFrame.fromEulerAnglesYXZ(self.pitch, self.yaw, 0)
-	local focus = root.Position + Vector3.new(0, Tuning.height, 0)
+	local focus = root.Position + Vector3.new(0, Tuning.height - self.currentDrop, 0)
 	local shoulder = focus + rotation.RightVector * (Tuning.shoulderOffset * self.currentSide)
 	local desired = shoulder - rotation.LookVector * self.currentDistance
 
@@ -110,10 +119,10 @@ function CameraController._update(self: Self, dt: number)
 	hit = workspace:Raycast(shoulder, desired - shoulder, params)
 	local position = if hit then hit.Position + hit.Normal * 0.4 else desired
 
-	camera.CFrame = CFrame.new(position) * rotation
+	camera.CFrame = CFrame.new(position) * rotation * CFrame.Angles(0, 0, self.currentRoll)
 	camera.Focus = CFrame.new(focus)
 
-	if humanoid and humanoid.Health > 0 and not self.flying and not humanoid.Sit then
+	if humanoid and humanoid.Health > 0 and not self.flying and self.turnBody and not humanoid.Sit then
 		humanoid.AutoRotate = false
 		root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, self.yaw, 0)
 	end
@@ -133,7 +142,7 @@ function CameraController.Start(self: Self)
 			self.side = -self.side
 		end
 		return Enum.ContextActionResult.Sink
-	end, false, Enum.UserInputType.MouseButton3, Enum.KeyCode.ButtonL3)
+	end, false, Enum.UserInputType.MouseButton3, Enum.KeyCode.DPadRight)
 
 	-- Left Alt frees the mouse, for clicking outside the game window while testing.
 	ContextActionService:BindAction("FreeCursor", function(_, state)

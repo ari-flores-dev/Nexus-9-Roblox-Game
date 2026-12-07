@@ -270,6 +270,7 @@ function ColossusModel.build(cframe: CFrame, parent: Instance, coreSpot: string)
 		end
 	end
 
+	Build.outline(model, 0.85)
 	model.PrimaryPart = root
 	model.Parent = parent
 
