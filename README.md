@@ -10,7 +10,7 @@ Design doc: see [docs/DESIGN.md](docs/DESIGN.md).
 
 1. Install [Rokit](https://github.com/rojo-rbx/rokit), then run `rokit install` in this folder.
    It installs the pinned Rojo, Wally, Selene and StyLua versions from `rokit.toml`.
-2. Run `wally install` to fetch packages (none yet).
+2. Run `wally install` to fetch packages (none yet; this step is optional until there are some).
 3. Run `rojo serve`, open Roblox Studio, and connect with the Rojo plugin.
    To build a place file instead: `rojo build -o Nexus9.rbxl`.
 
