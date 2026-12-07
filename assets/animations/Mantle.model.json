@@ -1,0 +1,1367 @@
+{
+ "className": "KeyframeSequence",
+ "properties": {
+  "Loop": false,
+  "Priority": {
+   "Enum": 3
+  }
+ },
+ "children": [
+  {
+   "name": "Keyframe",
+   "className": "Keyframe",
+   "properties": {
+    "Time": 0
+   },
+   "children": [
+    {
+     "name": "HumanoidRootPart",
+     "className": "Pose",
+     "properties": {
+      "Weight": 0,
+      "EasingStyle": {
+       "Enum": 3
+      },
+      "EasingDirection": {
+       "Enum": 2
+      },
+      "CFrame": {
+       "CFrame": {
+        "position": [
+         0,
+         0,
+         0
+        ],
+        "orientation": [
+         [
+          1.0,
+          0.0,
+          0.0
+         ],
+         [
+          0.0,
+          1.0,
+          0.0
+         ],
+         [
+          0.0,
+          0.0,
+          1.0
+         ]
+        ]
+       }
+      }
+     },
+     "children": [
+      {
+       "name": "LowerTorso",
+       "className": "Pose",
+       "properties": {
+        "Weight": 0,
+        "EasingStyle": {
+         "Enum": 3
+        },
+        "EasingDirection": {
+         "Enum": 2
+        },
+        "CFrame": {
+         "CFrame": {
+          "position": [
+           0,
+           0,
+           0
+          ],
+          "orientation": [
+           [
+            1.0,
+            0.0,
+            0.0
+           ],
+           [
+            0.0,
+            1.0,
+            0.0
+           ],
+           [
+            0.0,
+            0.0,
+            1.0
+           ]
+          ]
+         }
+        }
+       },
+       "children": [
+        {
+         "name": "UpperTorso",
+         "className": "Pose",
+         "properties": {
+          "Weight": 1,
+          "EasingStyle": {
+           "Enum": 3
+          },
+          "EasingDirection": {
+           "Enum": 2
+          },
+          "CFrame": {
+           "CFrame": {
+            "position": [
+             0,
+             0,
+             0
+            ],
+            "orientation": [
+             [
+              1.0,
+              0.0,
+              0.0
+             ],
+             [
+              0.0,
+              0.96593,
+              0.25882
+             ],
+             [
+              0.0,
+              -0.25882,
+              0.96593
+             ]
+            ]
+           }
+          }
+         },
+         "children": [
+          {
+           "name": "LeftUpperArm",
+           "className": "Pose",
+           "properties": {
+            "Weight": 1,
+            "EasingStyle": {
+             "Enum": 3
+            },
+            "EasingDirection": {
+             "Enum": 2
+            },
+            "CFrame": {
+             "CFrame": {
+              "position": [
+               0,
+               0,
+               0
+              ],
+              "orientation": [
+               [
+                0.98481,
+                -0.05939,
+                0.16318
+               ],
+               [
+                0.0,
+                -0.93969,
+                -0.34202
+               ],
+               [
+                0.17365,
+                0.33682,
+                -0.92542
+               ]
+              ]
+             }
+            }
+           },
+           "children": [
+            {
+             "name": "LeftLowerArm",
+             "className": "Pose",
+             "properties": {
+              "Weight": 1,
+              "EasingStyle": {
+               "Enum": 3
+              },
+              "EasingDirection": {
+               "Enum": 2
+              },
+              "CFrame": {
+               "CFrame": {
+                "position": [
+                 0,
+                 0,
+                 0
+                ],
+                "orientation": [
+                 [
+                  1.0,
+                  0.0,
+                  0.0
+                 ],
+                 [
+                  0.0,
+                  0.93969,
+                  -0.34202
+                 ],
+                 [
+                  0.0,
+                  0.34202,
+                  0.93969
+                 ]
+                ]
+               }
+              }
+             }
+            }
+           ]
+          },
+          {
+           "name": "RightUpperArm",
+           "className": "Pose",
+           "properties": {
+            "Weight": 1,
+            "EasingStyle": {
+             "Enum": 3
+            },
+            "EasingDirection": {
+             "Enum": 2
+            },
+            "CFrame": {
+             "CFrame": {
+              "position": [
+               0,
+               0,
+               0
+              ],
+              "orientation": [
+               [
+                0.98481,
+                0.05939,
+                -0.16318
+               ],
+               [
+                0.0,
+                -0.93969,
+                -0.34202
+               ],
+               [
+                -0.17365,
+                0.33682,
+                -0.92542
+               ]
+              ]
+             }
+            }
+           },
+           "children": [
+            {
+             "name": "RightLowerArm",
+             "className": "Pose",
+             "properties": {
+              "Weight": 1,
+              "EasingStyle": {
+               "Enum": 3
+              },
+              "EasingDirection": {
+               "Enum": 2
+              },
+              "CFrame": {
+               "CFrame": {
+                "position": [
+                 0,
+                 0,
+                 0
+                ],
+                "orientation": [
+                 [
+                  1.0,
+                  0.0,
+                  0.0
+                 ],
+                 [
+                  0.0,
+                  0.93969,
+                  -0.34202
+                 ],
+                 [
+                  0.0,
+                  0.34202,
+                  0.93969
+                 ]
+                ]
+               }
+              }
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "name": "LeftUpperLeg",
+         "className": "Pose",
+         "properties": {
+          "Weight": 1,
+          "EasingStyle": {
+           "Enum": 3
+          },
+          "EasingDirection": {
+           "Enum": 2
+          },
+          "CFrame": {
+           "CFrame": {
+            "position": [
+             0,
+             0,
+             0
+            ],
+            "orientation": [
+             [
+              1.0,
+              0.0,
+              0.0
+             ],
+             [
+              0.0,
+              0.86603,
+              -0.5
+             ],
+             [
+              0.0,
+              0.5,
+              0.86603
+             ]
+            ]
+           }
+          }
+         },
+         "children": [
+          {
+           "name": "LeftLowerLeg",
+           "className": "Pose",
+           "properties": {
+            "Weight": 1,
+            "EasingStyle": {
+             "Enum": 3
+            },
+            "EasingDirection": {
+             "Enum": 2
+            },
+            "CFrame": {
+             "CFrame": {
+              "position": [
+               0,
+               0,
+               0
+              ],
+              "orientation": [
+               [
+                1.0,
+                0.0,
+                0.0
+               ],
+               [
+                0.0,
+                0.76604,
+                0.64279
+               ],
+               [
+                0.0,
+                -0.64279,
+                0.76604
+               ]
+              ]
+             }
+            }
+           }
+          }
+         ]
+        },
+        {
+         "name": "RightUpperLeg",
+         "className": "Pose",
+         "properties": {
+          "Weight": 1,
+          "EasingStyle": {
+           "Enum": 3
+          },
+          "EasingDirection": {
+           "Enum": 2
+          },
+          "CFrame": {
+           "CFrame": {
+            "position": [
+             0,
+             0,
+             0
+            ],
+            "orientation": [
+             [
+              1.0,
+              0.0,
+              0.0
+             ],
+             [
+              0.0,
+              0.98481,
+              -0.17365
+             ],
+             [
+              0.0,
+              0.17365,
+              0.98481
+             ]
+            ]
+           }
+          }
+         },
+         "children": [
+          {
+           "name": "RightLowerLeg",
+           "className": "Pose",
+           "properties": {
+            "Weight": 1,
+            "EasingStyle": {
+             "Enum": 3
+            },
+            "EasingDirection": {
+             "Enum": 2
+            },
+            "CFrame": {
+             "CFrame": {
+              "position": [
+               0,
+               0,
+               0
+              ],
+              "orientation": [
+               [
+                1.0,
+                0.0,
+                0.0
+               ],
+               [
+                0.0,
+                0.93969,
+                0.34202
+               ],
+               [
+                0.0,
+                -0.34202,
+                0.93969
+               ]
+              ]
+             }
+            }
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Keyframe",
+   "className": "Keyframe",
+   "properties": {
+    "Time": 0.14
+   },
+   "children": [
+    {
+     "name": "HumanoidRootPart",
+     "className": "Pose",
+     "properties": {
+      "Weight": 0,
+      "EasingStyle": {
+       "Enum": 3
+      },
+      "EasingDirection": {
+       "Enum": 2
+      },
+      "CFrame": {
+       "CFrame": {
+        "position": [
+         0,
+         0,
+         0
+        ],
+        "orientation": [
+         [
+          1.0,
+          0.0,
+          0.0
+         ],
+         [
+          0.0,
+          1.0,
+          0.0
+         ],
+         [
+          0.0,
+          0.0,
+          1.0
+         ]
+        ]
+       }
+      }
+     },
+     "children": [
+      {
+       "name": "LowerTorso",
+       "className": "Pose",
+       "properties": {
+        "Weight": 0,
+        "EasingStyle": {
+         "Enum": 3
+        },
+        "EasingDirection": {
+         "Enum": 2
+        },
+        "CFrame": {
+         "CFrame": {
+          "position": [
+           0,
+           0,
+           0
+          ],
+          "orientation": [
+           [
+            1.0,
+            0.0,
+            0.0
+           ],
+           [
+            0.0,
+            1.0,
+            0.0
+           ],
+           [
+            0.0,
+            0.0,
+            1.0
+           ]
+          ]
+         }
+        }
+       },
+       "children": [
+        {
+         "name": "UpperTorso",
+         "className": "Pose",
+         "properties": {
+          "Weight": 1,
+          "EasingStyle": {
+           "Enum": 3
+          },
+          "EasingDirection": {
+           "Enum": 2
+          },
+          "CFrame": {
+           "CFrame": {
+            "position": [
+             0,
+             0,
+             0
+            ],
+            "orientation": [
+             [
+              1.0,
+              0.0,
+              0.0
+             ],
+             [
+              0.0,
+              0.86603,
+              0.5
+             ],
+             [
+              0.0,
+              -0.5,
+              0.86603
+             ]
+            ]
+           }
+          }
+         },
+         "children": [
+          {
+           "name": "LeftUpperArm",
+           "className": "Pose",
+           "properties": {
+            "Weight": 1,
+            "EasingStyle": {
+             "Enum": 3
+            },
+            "EasingDirection": {
+             "Enum": 2
+            },
+            "CFrame": {
+             "CFrame": {
+              "position": [
+               0,
+               0,
+               0
+              ],
+              "orientation": [
+               [
+                0.98481,
+                -0.15038,
+                -0.08682
+               ],
+               [
+                0.0,
+                0.5,
+                -0.86603
+               ],
+               [
+                0.17365,
+                0.85287,
+                0.4924
+               ]
+              ]
+             }
+            }
+           },
+           "children": [
+            {
+             "name": "LeftLowerArm",
+             "className": "Pose",
+             "properties": {
+              "Weight": 1,
+              "EasingStyle": {
+               "Enum": 3
+              },
+              "EasingDirection": {
+               "Enum": 2
+              },
+              "CFrame": {
+               "CFrame": {
+                "position": [
+                 0,
+                 0,
+                 0
+                ],
+                "orientation": [
+                 [
+                  1.0,
+                  0.0,
+                  0.0
+                 ],
+                 [
+                  0.0,
+                  -0.17365,
+                  -0.98481
+                 ],
+                 [
+                  0.0,
+                  0.98481,
+                  -0.17365
+                 ]
+                ]
+               }
+              }
+             }
+            }
+           ]
+          },
+          {
+           "name": "RightUpperArm",
+           "className": "Pose",
+           "properties": {
+            "Weight": 1,
+            "EasingStyle": {
+             "Enum": 3
+            },
+            "EasingDirection": {
+             "Enum": 2
+            },
+            "CFrame": {
+             "CFrame": {
+              "position": [
+               0,
+               0,
+               0
+              ],
+              "orientation": [
+               [
+                0.98481,
+                0.15038,
+                0.08682
+               ],
+               [
+                0.0,
+                0.5,
+                -0.86603
+               ],
+               [
+                -0.17365,
+                0.85287,
+                0.4924
+               ]
+              ]
+             }
+            }
+           },
+           "children": [
+            {
+             "name": "RightLowerArm",
+             "className": "Pose",
+             "properties": {
+              "Weight": 1,
+              "EasingStyle": {
+               "Enum": 3
+              },
+              "EasingDirection": {
+               "Enum": 2
+              },
+              "CFrame": {
+               "CFrame": {
+                "position": [
+                 0,
+                 0,
+                 0
+                ],
+                "orientation": [
+                 [
+                  1.0,
+                  0.0,
+                  0.0
+                 ],
+                 [
+                  0.0,
+                  -0.17365,
+                  -0.98481
+                 ],
+                 [
+                  0.0,
+                  0.98481,
+                  -0.17365
+                 ]
+                ]
+               }
+              }
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "name": "LeftUpperLeg",
+         "className": "Pose",
+         "properties": {
+          "Weight": 1,
+          "EasingStyle": {
+           "Enum": 3
+          },
+          "EasingDirection": {
+           "Enum": 2
+          },
+          "CFrame": {
+           "CFrame": {
+            "position": [
+             0,
+             0,
+             0
+            ],
+            "orientation": [
+             [
+              1.0,
+              0.0,
+              0.0
+             ],
+             [
+              0.0,
+              0.0,
+              -1.0
+             ],
+             [
+              0.0,
+              1.0,
+              0.0
+             ]
+            ]
+           }
+          }
+         },
+         "children": [
+          {
+           "name": "LeftLowerLeg",
+           "className": "Pose",
+           "properties": {
+            "Weight": 1,
+            "EasingStyle": {
+             "Enum": 3
+            },
+            "EasingDirection": {
+             "Enum": 2
+            },
+            "CFrame": {
+             "CFrame": {
+              "position": [
+               0,
+               0,
+               0
+              ],
+              "orientation": [
+               [
+                1.0,
+                0.0,
+                0.0
+               ],
+               [
+                0.0,
+                -0.64279,
+                0.76604
+               ],
+               [
+                0.0,
+                -0.76604,
+                -0.64279
+               ]
+              ]
+             }
+            }
+           }
+          }
+         ]
+        },
+        {
+         "name": "RightUpperLeg",
+         "className": "Pose",
+         "properties": {
+          "Weight": 1,
+          "EasingStyle": {
+           "Enum": 3
+          },
+          "EasingDirection": {
+           "Enum": 2
+          },
+          "CFrame": {
+           "CFrame": {
+            "position": [
+             0,
+             0,
+             0
+            ],
+            "orientation": [
+             [
+              1.0,
+              0.0,
+              0.0
+             ],
+             [
+              0.0,
+              0.34202,
+              -0.93969
+             ],
+             [
+              0.0,
+              0.93969,
+              0.34202
+             ]
+            ]
+           }
+          }
+         },
+         "children": [
+          {
+           "name": "RightLowerLeg",
+           "className": "Pose",
+           "properties": {
+            "Weight": 1,
+            "EasingStyle": {
+             "Enum": 3
+            },
+            "EasingDirection": {
+             "Enum": 2
+            },
+            "CFrame": {
+             "CFrame": {
+              "position": [
+               0,
+               0,
+               0
+              ],
+              "orientation": [
+               [
+                1.0,
+                0.0,
+                0.0
+               ],
+               [
+                0.0,
+                -0.5,
+                0.86603
+               ],
+               [
+                0.0,
+                -0.86603,
+                -0.5
+               ]
+              ]
+             }
+            }
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Keyframe",
+   "className": "Keyframe",
+   "properties": {
+    "Time": 0.32
+   },
+   "children": [
+    {
+     "name": "HumanoidRootPart",
+     "className": "Pose",
+     "properties": {
+      "Weight": 0,
+      "EasingStyle": {
+       "Enum": 3
+      },
+      "EasingDirection": {
+       "Enum": 2
+      },
+      "CFrame": {
+       "CFrame": {
+        "position": [
+         0,
+         0,
+         0
+        ],
+        "orientation": [
+         [
+          1.0,
+          0.0,
+          0.0
+         ],
+         [
+          0.0,
+          1.0,
+          0.0
+         ],
+         [
+          0.0,
+          0.0,
+          1.0
+         ]
+        ]
+       }
+      }
+     },
+     "children": [
+      {
+       "name": "LowerTorso",
+       "className": "Pose",
+       "properties": {
+        "Weight": 0,
+        "EasingStyle": {
+         "Enum": 3
+        },
+        "EasingDirection": {
+         "Enum": 2
+        },
+        "CFrame": {
+         "CFrame": {
+          "position": [
+           0,
+           0,
+           0
+          ],
+          "orientation": [
+           [
+            1.0,
+            0.0,
+            0.0
+           ],
+           [
+            0.0,
+            1.0,
+            0.0
+           ],
+           [
+            0.0,
+            0.0,
+            1.0
+           ]
+          ]
+         }
+        }
+       },
+       "children": [
+        {
+         "name": "UpperTorso",
+         "className": "Pose",
+         "properties": {
+          "Weight": 1,
+          "EasingStyle": {
+           "Enum": 3
+          },
+          "EasingDirection": {
+           "Enum": 2
+          },
+          "CFrame": {
+           "CFrame": {
+            "position": [
+             0,
+             0,
+             0
+            ],
+            "orientation": [
+             [
+              1.0,
+              0.0,
+              0.0
+             ],
+             [
+              0.0,
+              0.98481,
+              0.17365
+             ],
+             [
+              0.0,
+              -0.17365,
+              0.98481
+             ]
+            ]
+           }
+          }
+         },
+         "children": [
+          {
+           "name": "LeftUpperArm",
+           "className": "Pose",
+           "properties": {
+            "Weight": 1,
+            "EasingStyle": {
+             "Enum": 3
+            },
+            "EasingDirection": {
+             "Enum": 2
+            },
+            "CFrame": {
+             "CFrame": {
+              "position": [
+               0,
+               0,
+               0
+              ],
+              "orientation": [
+               [
+                1.0,
+                0.0,
+                0.0
+               ],
+               [
+                0.0,
+                0.93969,
+                -0.34202
+               ],
+               [
+                0.0,
+                0.34202,
+                0.93969
+               ]
+              ]
+             }
+            }
+           },
+           "children": [
+            {
+             "name": "LeftLowerArm",
+             "className": "Pose",
+             "properties": {
+              "Weight": 1,
+              "EasingStyle": {
+               "Enum": 3
+              },
+              "EasingDirection": {
+               "Enum": 2
+              },
+              "CFrame": {
+               "CFrame": {
+                "position": [
+                 0,
+                 0,
+                 0
+                ],
+                "orientation": [
+                 [
+                  1.0,
+                  0.0,
+                  0.0
+                 ],
+                 [
+                  0.0,
+                  0.93969,
+                  -0.34202
+                 ],
+                 [
+                  0.0,
+                  0.34202,
+                  0.93969
+                 ]
+                ]
+               }
+              }
+             }
+            }
+           ]
+          },
+          {
+           "name": "RightUpperArm",
+           "className": "Pose",
+           "properties": {
+            "Weight": 1,
+            "EasingStyle": {
+             "Enum": 3
+            },
+            "EasingDirection": {
+             "Enum": 2
+            },
+            "CFrame": {
+             "CFrame": {
+              "position": [
+               0,
+               0,
+               0
+              ],
+              "orientation": [
+               [
+                1.0,
+                0.0,
+                0.0
+               ],
+               [
+                0.0,
+                0.93969,
+                -0.34202
+               ],
+               [
+                0.0,
+                0.34202,
+                0.93969
+               ]
+              ]
+             }
+            }
+           },
+           "children": [
+            {
+             "name": "RightLowerArm",
+             "className": "Pose",
+             "properties": {
+              "Weight": 1,
+              "EasingStyle": {
+               "Enum": 3
+              },
+              "EasingDirection": {
+               "Enum": 2
+              },
+              "CFrame": {
+               "CFrame": {
+                "position": [
+                 0,
+                 0,
+                 0
+                ],
+                "orientation": [
+                 [
+                  1.0,
+                  0.0,
+                  0.0
+                 ],
+                 [
+                  0.0,
+                  0.93969,
+                  -0.34202
+                 ],
+                 [
+                  0.0,
+                  0.34202,
+                  0.93969
+                 ]
+                ]
+               }
+              }
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "name": "LeftUpperLeg",
+         "className": "Pose",
+         "properties": {
+          "Weight": 1,
+          "EasingStyle": {
+           "Enum": 3
+          },
+          "EasingDirection": {
+           "Enum": 2
+          },
+          "CFrame": {
+           "CFrame": {
+            "position": [
+             0,
+             0,
+             0
+            ],
+            "orientation": [
+             [
+              1.0,
+              0.0,
+              0.0
+             ],
+             [
+              0.0,
+              0.76604,
+              -0.64279
+             ],
+             [
+              0.0,
+              0.64279,
+              0.76604
+             ]
+            ]
+           }
+          }
+         },
+         "children": [
+          {
+           "name": "LeftLowerLeg",
+           "className": "Pose",
+           "properties": {
+            "Weight": 1,
+            "EasingStyle": {
+             "Enum": 3
+            },
+            "EasingDirection": {
+             "Enum": 2
+            },
+            "CFrame": {
+             "CFrame": {
+              "position": [
+               0,
+               0,
+               0
+              ],
+              "orientation": [
+               [
+                1.0,
+                0.0,
+                0.0
+               ],
+               [
+                0.0,
+                0.5,
+                0.86603
+               ],
+               [
+                0.0,
+                -0.86603,
+                0.5
+               ]
+              ]
+             }
+            }
+           }
+          }
+         ]
+        },
+        {
+         "name": "RightUpperLeg",
+         "className": "Pose",
+         "properties": {
+          "Weight": 1,
+          "EasingStyle": {
+           "Enum": 3
+          },
+          "EasingDirection": {
+           "Enum": 2
+          },
+          "CFrame": {
+           "CFrame": {
+            "position": [
+             0,
+             0,
+             0
+            ],
+            "orientation": [
+             [
+              1.0,
+              0.0,
+              0.0
+             ],
+             [
+              0.0,
+              0.98481,
+              -0.17365
+             ],
+             [
+              0.0,
+              0.17365,
+              0.98481
+             ]
+            ]
+           }
+          }
+         },
+         "children": [
+          {
+           "name": "RightLowerLeg",
+           "className": "Pose",
+           "properties": {
+            "Weight": 1,
+            "EasingStyle": {
+             "Enum": 3
+            },
+            "EasingDirection": {
+             "Enum": 2
+            },
+            "CFrame": {
+             "CFrame": {
+              "position": [
+               0,
+               0,
+               0
+              ],
+              "orientation": [
+               [
+                1.0,
+                0.0,
+                0.0
+               ],
+               [
+                0.0,
+                0.93969,
+                0.34202
+               ],
+               [
+                0.0,
+                -0.34202,
+                0.93969
+               ]
+              ]
+             }
+            }
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

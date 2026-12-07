@@ -249,6 +249,7 @@ function RigController.AirDash(self: Self): boolean
 	if body.steam then
 		body.steam:Emit(30)
 	end
+	controllers.AnimationController:Play("AirDash", 0.05)
 	return true
 end
 

@@ -35,6 +35,15 @@ local WeaponController = {
 }
 type Self = typeof(WeaponController)
 
+-- The looping upper-body hold for each weapon.
+local HOLDS: { [string]: string } = {
+	KestrelPistol = "HoldPistol",
+	HarrierCarbine = "HoldRifle",
+	LeverCarbine = "HoldRifle",
+	BlastPikes = "HoldPike",
+	RigSabres = "HoldSabres",
+}
+
 local controllers: { [string]: any }
 local remotes: { [string]: RemoteEvent } = {}
 
@@ -116,6 +125,8 @@ function WeaponController.Equip(self: Self, weaponId: string)
 	controllers.UIController:SetReloading(false)
 	controllers.CameraController.aimFov = self:Current().aimFov or Combat.Camera.aimFov
 	remotes.EquipWeapon:FireServer(weaponId)
+	controllers.AnimationController:Stop("Reload")
+	controllers.AnimationController:SetGroup("hold", HOLDS[weaponId])
 	self:_refreshHud()
 end
 
@@ -135,6 +146,7 @@ function WeaponController.Reload(self: Self)
 	local token = self.reloadToken
 	local weaponId = self.equipped
 	remotes.Reload:FireServer(weaponId)
+	controllers.AnimationController:Play("Reload", 0.1, 1 / weapon.reloadSeconds)
 	controllers.UIController:SetReloading(true)
 	task.delay(weapon.reloadSeconds, function()
 		if self.reloadToken == token then
@@ -231,10 +243,17 @@ function WeaponController.Slash(self: Self)
 	self.slashFlip = not self.slashFlip
 	local look = workspace.CurrentCamera.CFrame.LookVector
 	Effects.slash(root, look, self.slashFlip)
+	controllers.AnimationController:Play(if self.slashFlip then "SabreSlashB" else "SabreSlashA", 0.05)
 	remotes.Melee:FireServer(look)
 end
 
 function WeaponController._step(self: Self)
+	-- Keep the weapon hold playing (it restarts after respawns and once animations load).
+	local anims = controllers.AnimationController
+	local hold = HOLDS[self.equipped]
+	if hold and anims.groups.hold ~= hold and anims:Has(hold) then
+		anims:SetGroup("hold", hold)
+	end
 	if not self.triggerHeld then
 		return
 	end

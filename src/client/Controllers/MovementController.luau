@@ -4,8 +4,8 @@
 -- air during a sprint jump), and mantle (jump at a ledge). While the Skyhook Rig is flying,
 -- the Rig owns movement and this controller stays out of the way.
 --
--- Poses are faked by tilting and lowering the root joint until real animations land, so other
--- players do not see them yet.
+-- Each state plays its animation through AnimationController. Until an animation is uploaded,
+-- that state falls back to tilting and lowering the root joint (visible only to you).
 local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -44,6 +44,16 @@ local POSES: { [string]: CFrame } = {
 	Dive = CFrame.new(0, -0.6, 0) * CFrame.Angles(-1.2, 0, 0),
 	Prone = CFrame.new(0, -2.2, 0) * CFrame.Angles(-1.45, 0, 0),
 	Mantle = CFrame.Angles(-0.35, 0, 0),
+}
+
+-- The animation that replaces each state's fallback tilt.
+local STATE_ANIMATION: { [string]: string } = {
+	Sprint = "Sprint",
+	Crouch = "CrouchIdle",
+	Slide = "Slide",
+	Dive = "Dive",
+	Prone = "Prone",
+	Mantle = "Mantle",
 }
 
 local MovementController = {
@@ -111,6 +121,9 @@ function MovementController._enter(self: Self, state: State)
 		self.lastSlideEnd = os.clock()
 	end
 	controllers.CameraController.turnBody = state ~= "Mantle"
+	if state == "Dive" or state == "Mantle" then
+		controllers.AnimationController:Play(state, 0.05)
+	end
 end
 
 -- Where the move keys point, flattened; falls back to the camera's facing.
@@ -310,7 +323,23 @@ function MovementController._step(self: Self, dt: number)
 		then Tuning.sprintFovBonus
 		elseif s == "Slide" or s == "Dive" then Tuning.sprintFovBonus * 1.6
 		else 0
-	self.pose = self.pose:Lerp(POSES[s] or CFrame.identity, math.min(1, dt * 14))
+	-- Looping animation for the current state; the body tilt is only a fallback for states
+	-- whose animation is not uploaded yet.
+	local anims = controllers.AnimationController
+	local flying = controllers.RigController:IsFlying()
+	local loop: string? = if flying
+		then "RigFly"
+		elseif s == "Sprint" then "Sprint"
+		elseif s == "Crouch" then (if humanoid.MoveDirection.Magnitude > 0.1
+			then "CrouchWalk"
+			else "CrouchIdle")
+		elseif s == "Slide" then "Slide"
+		elseif s == "Prone" then "Prone"
+		else nil
+	anims:SetGroup("move", loop)
+	local animated = s == "Walk" or anims:Has(STATE_ANIMATION[s] or loop)
+	local target = if animated then CFrame.identity else (POSES[s] or CFrame.identity)
+	self.pose = self.pose:Lerp(target, math.min(1, dt * 14))
 	if body.rootJoint and body.rootJoint.Parent then
 		body.rootJoint.C0 = self.pose * body.baseC0
 	end

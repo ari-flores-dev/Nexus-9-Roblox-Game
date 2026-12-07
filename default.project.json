@@ -39,6 +39,11 @@
       "$properties": {
         "Technology": "Future"
       }
+    },
+    "ServerStorage": {
+      "NexusAnimations": {
+        "$path": "assets/animations"
+      }
     }
   }
 }

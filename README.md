@@ -4,7 +4,7 @@ A steampunk, WW1-inspired team shooter for Roblox: grapple across a rail city wi
 fight over objectives, earn Battle Points, and spend them on flamethrowers, landship tanks, zeppelins,
 heroes, or turning into a giant Colossus.
 
-Design doc: see [docs/DESIGN.md](docs/DESIGN.md). Art direction: [docs/ART_DIRECTION.md](docs/ART_DIRECTION.md).
+Design doc: see [docs/DESIGN.md](docs/DESIGN.md). Art direction: [docs/ART_DIRECTION.md](docs/ART_DIRECTION.md). Animations: [docs/ANIMATIONS.md](docs/ANIMATIONS.md).
 
 ## Setup
 
@@ -51,6 +51,8 @@ the sabres, or stick a Blast Pike next to it from range (supply crates restock p
 | `src/client` | StarterPlayerScripts.Client | Bootstrap plus one module per controller in `Controllers/` |
 | `src/character` | StarterCharacterScripts | Scripts that run inside each soldier (health regen) |
 | `src/server/World` | ServerScriptService.Server.World | The greybox arena, gear and training dummies, built from parts |
+| `assets/animations` | ServerStorage.NexusAnimations | First-pass R15 KeyframeSequences to upload (see docs/ANIMATIONS.md) |
+| `tools/animations` | (not synced) | Python script that generates those animations |
 | `src/server/Giants` | ServerScriptService.Server.Giants | The Colossus model and its AI |
 
 Services and controllers expose `Init` and `Start`. The bootstrap calls every `Init`, then every `Start`.
