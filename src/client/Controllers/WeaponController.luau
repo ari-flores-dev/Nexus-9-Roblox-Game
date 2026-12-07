@@ -1,52 +1,48 @@
 --!strict
--- WeaponController: the Lever Carbine (fire, aim, spread, recoil, reload) and the Rivet Lance.
--- Shots are drawn right away on this client and sent to CombatService, which decides the hit.
+-- WeaponController: the loadout. 1 Kestrel Pistol (default), 2 Harrier Bolt Carbine,
+-- 3 Blast Pikes, 4 Rig Sabres; mouse wheel or gamepad Y cycles. F slashes with the sabres
+-- from any weapon. Shots are drawn right away on this client and sent to CombatService,
+-- which decides what they hit.
 local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
 
 local Combat = require(ReplicatedStorage.Shared.Config.Combat)
 local Net = require(ReplicatedStorage.Shared.Net)
 local Palette = require(ReplicatedStorage.Shared.Palette)
 local Effects = require(script.Parent.Parent.Effects)
 
-local Weapon = Combat.Weapons.LeverCarbine
-local Lance = Combat.Lance
+local Weapons: { [string]: any } = Combat.Weapons :: any
+local Loadout = Combat.Loadout
+local Blade = Combat.Blade
 local player = Players.LocalPlayer
 local rng = Random.new()
 
+type Ammo = { magazine: number, reserve: number }
+
 local WeaponController = {
-	ammo = Weapon.magazine,
+	equipped = Combat.DefaultWeapon,
+	ammo = {} :: { [string]: Ammo },
 	reloading = false,
 	triggerHeld = false,
+	firedThisPress = false, -- semi-automatic weapons fire once per click
 	lastShot = 0,
 	lastMelee = 0,
+	slashFlip = false,
 	reloadToken = 0,
 }
-
 type Self = typeof(WeaponController)
 
 local controllers: { [string]: any }
-local fireRemote: RemoteEvent
-local reloadRemote: RemoteEvent
-local meleeRemote: RemoteEvent
+local remotes: { [string]: RemoteEvent } = {}
 
 local function spread(direction: Vector3, degrees: number): Vector3
 	local angle = math.rad(degrees) * math.sqrt(rng:NextNumber())
 	local roll = rng:NextNumber() * math.pi * 2
 	local frame = CFrame.lookAt(Vector3.zero, direction)
 	return (frame * CFrame.Angles(0, 0, roll) * CFrame.Angles(angle, 0, 0)).LookVector
-end
-
-function WeaponController.CurrentSpread(_self: Self): number
-	local degrees = if controllers.CameraController:IsAiming()
-		then Weapon.aimSpreadDegrees
-		else Weapon.hipSpreadDegrees
-	if controllers.RigController:IsFlying() then
-		degrees *= Combat.Rig.airborneSpreadMultiplier
-	end
-	return degrees
 end
 
 local function character(): (Model?, BasePart?)
@@ -59,41 +55,131 @@ local function character(): (Model?, BasePart?)
 	return nil, nil
 end
 
+local function muzzleOf(model: Model, weaponId: string): Vector3?
+	local weapon = model:FindFirstChild(weaponId, true)
+	local muzzle = weapon and weapon:FindFirstChild("Muzzle", true)
+	if muzzle and muzzle:IsA("Attachment") then
+		return muzzle.WorldPosition
+	end
+	return nil
+end
+
+local function freshAmmo(): { [string]: Ammo }
+	local ammo = {}
+	for _, id in Loadout do
+		local weapon = Weapons[id]
+		ammo[id] = { magazine = weapon.magazine or 0, reserve = weapon.reserve or math.huge }
+	end
+	return ammo
+end
+
+function WeaponController.Current(self: Self): any
+	return Weapons[self.equipped]
+end
+
+function WeaponController.CurrentSpread(self: Self): number
+	local weapon = self:Current()
+	if weapon.kind ~= "Gun" then
+		return 0.6
+	end
+	local degrees = if controllers.CameraController:IsAiming()
+		then weapon.aimSpreadDegrees
+		else weapon.hipSpreadDegrees
+	if controllers.RigController:IsFlying() then
+		degrees *= Combat.Rig.airborneSpreadMultiplier
+	end
+	return degrees
+end
+
+function WeaponController._refreshHud(self: Self)
+	local weapon = self:Current()
+	local ui = controllers.UIController
+	local ammo = self.ammo[self.equipped]
+	if weapon.kind == "Blade" then
+		ui:SetAmmo("", false)
+	elseif weapon.reserve then
+		ui:SetAmmo(`{ammo.magazine} / {ammo.reserve}`, ammo.magazine == 0)
+	else
+		ui:SetAmmo(`{ammo.magazine} / {weapon.magazine}`, ammo.magazine <= math.max(1, weapon.magazine // 4))
+	end
+	ui:SetWeapon(table.find(Loadout, self.equipped) or 1, weapon.displayName)
+end
+
+function WeaponController.Equip(self: Self, weaponId: string)
+	if weaponId == self.equipped or not Weapons[weaponId] then
+		return
+	end
+	self.equipped = weaponId
+	self.reloadToken += 1 -- switching cancels a reload
+	self.reloading = false
+	self.firedThisPress = true -- don't fire on the click that might still be held
+	controllers.UIController:SetReloading(false)
+	controllers.CameraController.aimFov = self:Current().aimFov or Combat.Camera.aimFov
+	remotes.EquipWeapon:FireServer(weaponId)
+	self:_refreshHud()
+end
+
+function WeaponController.Cycle(self: Self, step: number)
+	local index = table.find(Loadout, self.equipped) or 1
+	self:Equip(Loadout[(index - 1 + step) % #Loadout + 1])
+end
+
 function WeaponController.Reload(self: Self)
-	if self.reloading or self.ammo >= Weapon.magazine then
+	local weapon = self:Current()
+	local ammo = self.ammo[self.equipped]
+	if self.reloading or not weapon.magazine or ammo.magazine >= weapon.magazine or ammo.reserve <= 0 then
 		return
 	end
 	self.reloading = true
 	self.reloadToken += 1
 	local token = self.reloadToken
-	reloadRemote:FireServer()
+	local weaponId = self.equipped
+	remotes.Reload:FireServer(weaponId)
 	controllers.UIController:SetReloading(true)
-	task.delay(Weapon.reloadSeconds, function()
+	task.delay(weapon.reloadSeconds, function()
 		if self.reloadToken == token then
-			self.ammo = Weapon.magazine
+			local take = math.min(weapon.magazine - ammo.magazine, ammo.reserve)
+			ammo.magazine += take
+			ammo.reserve -= take
 			self.reloading = false
 			controllers.UIController:SetReloading(false)
-			controllers.UIController:SetAmmo(self.ammo, Weapon.magazine)
+			self:_refreshHud()
 		end
 	end)
 end
 
-function WeaponController._fire(self: Self)
-	local model, _ = character()
-	if not model or self.reloading then
-		return
+-- Spends one round. Returns false when the weapon can't fire right now.
+function WeaponController._spend(self: Self, weapon: any): boolean
+	if self.reloading then
+		return false
 	end
 	local now = os.clock()
-	if now - self.lastShot < Weapon.fireInterval then
-		return
+	if now - self.lastShot < weapon.fireInterval then
+		return false
 	end
-	if self.ammo <= 0 then
+	local ammo = self.ammo[self.equipped]
+	if ammo.magazine <= 0 then
 		self:Reload()
-		return
+		return false
 	end
 	self.lastShot = now
-	self.ammo -= 1
+	ammo.magazine -= 1
+	return true
+end
 
+function WeaponController._afterShot(self: Self, weapon: any)
+	controllers.CameraController:AddRecoil(weapon.recoilDegrees)
+	controllers.UIController:KickCrosshair()
+	self:_refreshHud()
+	if self.ammo[self.equipped].magazine <= 0 then
+		self:Reload()
+	end
+end
+
+function WeaponController._fireGun(self: Self, model: Model, weapon: any)
+	if not self:_spend(weapon) then
+		return
+	end
 	local camera = workspace.CurrentCamera
 	local origin = camera.CFrame.Position
 	local direction = spread(camera.CFrame.LookVector, self:CurrentSpread())
@@ -106,51 +192,90 @@ function WeaponController._fire(self: Self)
 		table.insert(exclude, effects)
 	end
 	params.FilterDescendantsInstances = exclude
-	local hit = workspace:Raycast(origin, direction * Weapon.range, params)
-	local endPosition = if hit then hit.Position else origin + direction * Weapon.range
+	local hit = workspace:Raycast(origin, direction * weapon.range, params)
+	local endPosition = if hit then hit.Position else origin + direction * weapon.range
 
-	local muzzle = model:FindFirstChild("Muzzle", true)
-	local from = if muzzle and muzzle:IsA("Attachment") then muzzle.WorldPosition else origin
+	local from = muzzleOf(model, self.equipped) or origin
 	Effects.tracer(from, endPosition)
 	Effects.muzzleFlash(from)
 	if hit then
 		Effects.impact(hit.Position, Palette.Steam)
 	end
-
-	fireRemote:FireServer(origin, direction)
-	controllers.CameraController:AddRecoil(Weapon.recoilDegrees)
-	controllers.UIController:SetAmmo(self.ammo, Weapon.magazine)
-	controllers.UIController:KickCrosshair()
-	if self.ammo <= 0 then
-		self:Reload()
-	end
+	remotes.FireWeapon:FireServer(self.equipped, origin, direction)
+	self:_afterShot(weapon)
 end
 
-function WeaponController._melee(self: Self)
+function WeaponController._firePike(self: Self, model: Model, weapon: any)
+	if not self:_spend(weapon) then
+		return
+	end
+	local camera = workspace.CurrentCamera
+	local from = muzzleOf(model, self.equipped)
+	if from then
+		Effects.muzzleFlash(from)
+	end
+	remotes.FirePike:FireServer(camera.CFrame.Position, camera.CFrame.LookVector)
+	self:_afterShot(weapon)
+end
+
+function WeaponController.Slash(self: Self)
 	local _, root = character()
 	if not root then
 		return
 	end
 	local now = os.clock()
-	if now - self.lastMelee < Lance.cooldownSeconds then
+	if now - self.lastMelee < Blade.cooldownSeconds then
 		return
 	end
 	self.lastMelee = now
+	self.slashFlip = not self.slashFlip
 	local look = workspace.CurrentCamera.CFrame.LookVector
-	Effects.lance(root, look)
-	meleeRemote:FireServer(look)
+	Effects.slash(root, look, self.slashFlip)
+	remotes.Melee:FireServer(look)
+end
+
+function WeaponController._step(self: Self)
+	if not self.triggerHeld then
+		return
+	end
+	local model = character()
+	if not model then
+		return
+	end
+	local weapon = self:Current()
+	if weapon.kind == "Blade" then
+		self:Slash() -- hold to keep slashing
+		return
+	end
+	if not weapon.automatic and self.firedThisPress then
+		return
+	end
+	local before = self.lastShot
+	if weapon.kind == "Pike" then
+		self:_firePike(model, weapon)
+	else
+		self:_fireGun(model, weapon)
+	end
+	if self.lastShot ~= before then
+		self.firedThisPress = true
+	end
 end
 
 function WeaponController.Init(_self: Self, all: { [string]: any })
 	controllers = all
-	fireRemote = Net.event("FireWeapon")
-	reloadRemote = Net.event("Reload")
-	meleeRemote = Net.event("Melee")
+	for _, name in { "EquipWeapon", "FireWeapon", "FirePike", "Reload", "Melee" } do
+		remotes[name] = Net.event(name)
+	end
 end
 
 function WeaponController.Start(self: Self)
+	self.ammo = freshAmmo()
+
 	ContextActionService:BindAction("Fire", function(_, state)
 		self.triggerHeld = state == Enum.UserInputState.Begin
+		if self.triggerHeld then
+			self.firedThisPress = false
+		end
 		return Enum.ContextActionResult.Sink
 	end, false, Enum.UserInputType.MouseButton1, Enum.KeyCode.ButtonR2)
 
@@ -166,12 +291,42 @@ function WeaponController.Start(self: Self)
 		return Enum.ContextActionResult.Sink
 	end, false, Enum.KeyCode.R, Enum.KeyCode.ButtonX)
 
-	ContextActionService:BindAction("RivetLance", function(_, state)
+	ContextActionService:BindAction("QuickSlash", function(_, state)
 		if state == Enum.UserInputState.Begin then
-			self:_melee()
+			self:Slash()
 		end
 		return Enum.ContextActionResult.Sink
 	end, false, Enum.KeyCode.F, Enum.KeyCode.ButtonR3)
+
+	local slotKeys = { Enum.KeyCode.One, Enum.KeyCode.Two, Enum.KeyCode.Three, Enum.KeyCode.Four }
+	ContextActionService:BindAction(
+		"SelectWeapon",
+		function(_, state, input: InputObject)
+			if state == Enum.UserInputState.Begin then
+				if input.KeyCode == Enum.KeyCode.ButtonY then
+					self:Cycle(1)
+				else
+					local slot = table.find(slotKeys, input.KeyCode)
+					if slot and Loadout[slot] then
+						self:Equip(Loadout[slot])
+					end
+				end
+			end
+			return Enum.ContextActionResult.Sink
+		end,
+		false,
+		Enum.KeyCode.One,
+		Enum.KeyCode.Two,
+		Enum.KeyCode.Three,
+		Enum.KeyCode.Four,
+		Enum.KeyCode.ButtonY
+	)
+
+	UserInputService.InputChanged:Connect(function(input: InputObject, processed: boolean)
+		if not processed and input.UserInputType == Enum.UserInputType.MouseWheel then
+			self:Cycle(if input.Position.Z > 0 then -1 else 1)
+		end
+	end)
 
 	Net.event("HitConfirmed").OnClientEvent:Connect(function(kind: string, amount: number, position: Vector3)
 		controllers.UIController:ShowHit(kind, amount)
@@ -184,19 +339,33 @@ function WeaponController.Start(self: Self)
 		Effects.muzzleFlash(from)
 	end)
 
+	Net.event("AmmoSync").OnClientEvent:Connect(function(weaponId: string, magazine: number, reserve: number)
+		local ammo = self.ammo[weaponId]
+		if ammo then
+			local refilled = reserve > ammo.reserve
+			ammo.reserve = reserve
+			ammo.magazine = math.max(ammo.magazine, magazine)
+			if refilled then
+				controllers.UIController:Notice("Blast Pikes restocked")
+			end
+			self:_refreshHud()
+		end
+	end)
+
 	player.CharacterAdded:Connect(function()
 		self.reloadToken += 1
 		self.reloading = false
-		self.ammo = Weapon.magazine
 		self.triggerHeld = false
+		self.ammo = freshAmmo()
+		self.equipped = "" -- forces Equip to run
+		self:Equip(Combat.DefaultWeapon)
 		controllers.UIController:SetReloading(false)
-		controllers.UIController:SetAmmo(self.ammo, Weapon.magazine)
 	end)
+	controllers.CameraController.aimFov = self:Current().aimFov
+	self:_refreshHud()
 
 	RunService.Heartbeat:Connect(function()
-		if self.triggerHeld then
-			self:_fire()
-		end
+		self:_step()
 	end)
 end
 

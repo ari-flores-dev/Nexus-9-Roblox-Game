@@ -29,6 +29,7 @@ local CameraController = {
 	fovBonus = 0, -- extra FOV (sprint)
 	turnBody = true, -- false while sliding, diving or mantling, so the body keeps its heading
 	currentDrop = 0,
+	aimFov = Tuning.aimFov, -- set per weapon by WeaponController
 	currentRoll = 0,
 }
 
@@ -97,7 +98,7 @@ function CameraController._update(self: Self, dt: number)
 	-- Widen the view at high Rig speed so flying feels fast.
 	local speed = root.AssemblyLinearVelocity.Magnitude
 	local speedBonus = math.clamp((speed - 40) / 80, 0, 1) * Tuning.speedFovBonus
-	local wantFov = if self.aiming then Tuning.aimFov else Tuning.fov + math.max(speedBonus, self.fovBonus)
+	local wantFov = if self.aiming then self.aimFov else Tuning.fov + math.max(speedBonus, self.fovBonus)
 	camera.FieldOfView = lerp(camera.FieldOfView, wantFov, math.min(1, dt * 8))
 
 	self.currentDrop = lerp(self.currentDrop, self.drop, math.min(1, dt * 10))

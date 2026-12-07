@@ -30,16 +30,17 @@ in edit mode. Press **Play** (F5) in Studio to see them.
 | Reel in and boost | Space (hold) while hooked or in the air |
 | Air control | WASD steers along the camera: look up or down to climb or drop |
 | Steam dash / dive down | Shift / C while in the air |
-| Rivet Lance | F (hits much harder at speed; 5x on the Boiler Core) |
+| Weapons | 1 Kestrel Pistol, 2 Harrier Bolt Carbine, 3 Blast Pikes, 4 Rig Sabres; mouse wheel switches |
+| Sabre slash | F from any weapon, or left click with the sabres out (much harder at speed; 5x on the Boiler Core) |
 | Reload / swap shoulder | R / middle mouse |
 | Free the cursor / hide help | Left Alt / H |
 
 Gamepad: sticks, RT fire, LT aim, L3 sprint, B crouch / slide, LB / RB hooks, A jump and boost,
-X reload, R3 lance, D-pad right swaps shoulder.
+X reload, Y switch weapon, R3 sabre slash, D-pad right swaps shoulder.
 
 Things to try: shoot the training dummies by the trenches, swing between the cranes over the
-freight lot, then hook onto the Colossus's back, boost in and hit the glowing Boiler Core with
-the Lance. Shooting a limb enough cripples it; the core moves after every 30% of health lost.
+freight lot, then hook onto the Colossus's back, boost in and slash the glowing Boiler Core with
+the sabres, or stick a Blast Pike next to it from range (supply crates restock pikes). Shooting a limb enough cripples it; the core moves after every 30% of health lost.
 
 ## Layout
 
