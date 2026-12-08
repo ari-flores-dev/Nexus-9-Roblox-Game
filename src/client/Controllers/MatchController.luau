@@ -259,8 +259,18 @@ local function fillRow(row: Frame, cells: { string }, color: Color3, font: Enum.
 end
 
 local function build()
-	pcall(function()
-		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)
+	-- Our scoreboard replaces Roblox's player list (both use Tab). The core GUI may not be ready
+	-- yet, so retry for a few seconds.
+	task.spawn(function()
+		for _ = 1, 20 do
+			local ok = pcall(function()
+				StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)
+			end)
+			if ok then
+				break
+			end
+			task.wait(0.5)
+		end
 	end)
 	gui = new("ScreenGui", {
 		Name = "Nexus9Match",

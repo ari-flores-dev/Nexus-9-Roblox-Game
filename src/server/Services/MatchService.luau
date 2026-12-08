@@ -205,7 +205,19 @@ local function spawnPlayer(player: Player)
 	player:SetAttribute("Class", c.class)
 	player:SetAttribute("Faction", c.team)
 	player:SetAttribute("Deployed", true)
-	player:LoadCharacter()
+	local ok, err = pcall(function()
+		local loader = player :: any
+		if loader.LoadCharacterAsync then
+			loader:LoadCharacterAsync()
+		else
+			loader:LoadCharacter()
+		end
+	end)
+	if not ok then
+		warn(`[Nexus9] Could not spawn {player.Name}: {err}`)
+		player:SetAttribute("Deployed", false)
+		return
+	end
 	local character = player.Character
 	if not character or not combatants[player] then
 		return
@@ -625,7 +637,7 @@ function MatchService:Init(all: { [string]: any })
 		local faction = (Match.Factions :: any)[id]
 		local team = Instance.new("Team")
 		team.Name = faction.displayName
-		team.TeamColor = BrickColor.new(faction.teamColor)
+		team.TeamColor = BrickColor.new(faction.teamColor :: any)
 		team.AutoAssignable = false
 		team:SetAttribute("Faction", id)
 		team.Parent = Teams

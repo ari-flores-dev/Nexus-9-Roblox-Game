@@ -27,7 +27,7 @@ local MELEE_RANGE = 8
 local CLEAR_BODY_SECONDS = 3.5
 
 -- Roblox's stock R15 animations (free for every game).
-local STOCK = {
+local STOCK: { [string]: string } = {
 	Idle = "rbxassetid://507766666",
 	Walk = "rbxassetid://507777826",
 	Run = "rbxassetid://507767714",
@@ -152,7 +152,11 @@ local function buildModel(bot: Bot): Model?
 	description.LeftLegColor = look.trousers
 	description.RightLegColor = look.trousers
 	local ok, model = pcall(function()
-		return Players:CreateHumanoidModelFromDescription(description, Enum.HumanoidRigType.R15)
+		local players = Players :: any
+		if players.CreateHumanoidModelFromDescriptionAsync then
+			return players:CreateHumanoidModelFromDescriptionAsync(description, Enum.HumanoidRigType.R15)
+		end
+		return players:CreateHumanoidModelFromDescription(description, Enum.HumanoidRigType.R15)
 	end)
 	if not ok or not model then
 		warn(`[Nexus9] Could not build a bot: {model}`)
