@@ -1,15 +1,17 @@
 --!strict
--- WorldService: builds the greybox arena, lighting and training dummies when the server starts.
+-- WorldService: builds the Rail Yards map, its lighting and the Breakthrough objectives when
+-- the server starts.
 local Lighting = game:GetService("Lighting")
 local PhysicsService = game:GetService("PhysicsService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Combat = require(ReplicatedStorage.Shared.Config.Combat)
 local Arena = require(script.Parent.Parent.World.Arena)
-local Dummies = require(script.Parent.Parent.World.Dummies)
+local Frontline = require(script.Parent.Parent.World.Frontline)
 
 local WorldService = {}
 WorldService.arena = (nil :: any) :: Arena.Info
+WorldService.frontline = (nil :: any) :: Frontline.Layout
 
 function WorldService:Init(_services: { [string]: any })
 	-- A new Studio place comes with a Baseplate and SpawnLocation; the arena replaces both.
@@ -31,10 +33,9 @@ function WorldService:Init(_services: { [string]: any })
 	workspace.Gravity = Combat.Rig.gravity
 	Arena.light(Lighting)
 	self.arena = Arena.build(workspace)
+	self.frontline = Frontline.build(self.arena.model)
 end
 
-function WorldService:Start()
-	Dummies.spawnAll(workspace, self.arena.dummySpots)
-end
+function WorldService:Start() end
 
 return WorldService

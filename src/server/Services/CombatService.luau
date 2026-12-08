@@ -1,19 +1,22 @@
 --!strict
 -- CombatService: sets up soldiers (health, speed, gear), then checks every shot, Blast Pike and
 -- sabre strike on the server before applying damage. Clients only ask; the server decides.
+-- Teammates can't hurt each other. Every hit on a soldier is logged with the Soldiers registry
+-- so MatchService can credit kills and assists. Bots fire through CombatService:BotFire.
 --
--- Prototype limits: shots are re-cast against current positions (no lag rewind yet) and
--- there are no teams, so every humanoid except the attacker can be hit. Both land in step 3.
+-- Limit: shots are re-cast against current positions (no lag rewind yet).
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
+local Classes = require(ReplicatedStorage.Shared.Config.Classes)
 local Combat = require(ReplicatedStorage.Shared.Config.Combat)
 local CombatMath = require(ReplicatedStorage.Shared.CombatMath)
 local Net = require(ReplicatedStorage.Shared.Net)
 local Palette = require(ReplicatedStorage.Shared.Palette)
 local Gear = require(script.Parent.Parent.World.Gear)
+local Soldiers = require(script.Parent.Parent.Match.Soldiers)
 
 local Weapons: { [string]: any } = Combat.Weapons :: any
 local Blade = Combat.Blade
@@ -24,6 +27,7 @@ local CRATE_CHECK_SECONDS = 0.5
 type Ammo = { magazine: number, reserve: number, lastShot: number, reloadUntil: number }
 
 type ShooterState = {
+	loadout: { string },
 	equipped: string,
 	ammo: { [string]: Ammo },
 	lastMelee: number,
@@ -42,31 +46,49 @@ local CombatService = {}
 local states: { [Player]: ShooterState } = {}
 local pikes: { Pike } = {}
 local giants: any
+local match: any
 local hitConfirmed: RemoteEvent
 local shotFired: RemoteEvent
 local ammoSync: RemoteEvent
 
-local function freshState(): ShooterState
+local function classOf(player: Player): any
+	local id = player:GetAttribute("Class")
+	return (Classes.ById :: any)[if typeof(id) == "string" then id else Classes.Default]
+		or Classes.ById[Classes.Default]
+end
+
+-- Blast Pike reserve for a class (Grenadiers carry more).
+local function pikeReserve(class: any): number
+	return class.pikeReserve or Pikes.reserve
+end
+
+local function freshState(player: Player): ShooterState
+	local class = classOf(player)
 	local ammo = {}
-	for _, id in Combat.Loadout do
+	for _, id in class.loadout do
 		local weapon = Weapons[id]
 		ammo[id] = {
 			magazine = weapon.magazine or 0,
-			reserve = weapon.reserve or math.huge,
+			reserve = if id == "BlastPikes" then pikeReserve(class) else weapon.reserve or math.huge,
 			lastShot = 0,
 			reloadUntil = 0,
 		}
 	end
-	return { equipped = Combat.DefaultWeapon, ammo = ammo, lastMelee = 0 }
+	return { loadout = class.loadout, equipped = class.loadout[1], ammo = ammo, lastMelee = 0 }
 end
 
 local function stateOf(player: Player): ShooterState
 	local state = states[player]
 	if not state then
-		state = freshState()
+		state = freshState(player)
 		states[player] = state
 	end
 	return state
+end
+
+local function combatantOf(character: Model?): Soldiers.Combatant?
+	local soldier = Soldiers.get(character)
+	return if soldier then soldier.combatant else nil
 end
 
 local function aliveCharacter(player: Player): (Model?, BasePart?, Humanoid?)
@@ -131,46 +153,85 @@ local function giantCode(result: any): string?
 	return result.zone
 end
 
+-- Damages a Colossus and lets MatchService credit core breaks and kills.
+local function hitGiant(
+	giant: any,
+	attacker: Soldiers.Combatant?,
+	part: BasePart,
+	base: number,
+	kind: CombatMath.DamageKind
+): any
+	local result = giants:Damage(giant, part, base, kind)
+	if result and match then
+		match:OnGiantHit(attacker, result)
+	end
+	return result
+end
+
+-- Damages a humanoid: soldiers go through the registry (teams, kill credit), anything else
+-- (training dummies) just takes the damage. Returns the damage dealt.
+local function hurtHumanoid(
+	humanoid: Humanoid,
+	attacker: Soldiers.Combatant?,
+	amount: number,
+	weaponId: string
+): number
+	local victim = Soldiers.get(humanoid.Parent)
+	if victim then
+		return Soldiers.damage(victim, attacker, amount, weaponId)
+	end
+	humanoid:TakeDamage(amount)
+	return amount
+end
+
 -- Damages whatever `part` belongs to. Returns the hit code for the attacker's hit marker.
 -- `soldierDamage` and `colossusBase` are the amounts before zone multipliers.
 local function applyHit(
-	attacker: Player,
+	character: Model?,
 	part: BasePart,
 	kind: CombatMath.DamageKind,
 	soldierDamage: number,
 	colossusBase: number,
-	headMultiplier: number
+	headMultiplier: number,
+	weaponId: string
 ): (string?, number)
+	local attacker = combatantOf(character)
 	local giant = giants:FromPart(part)
 	if giant then
-		local result = giants:Damage(giant, part, colossusBase, kind)
+		local result = hitGiant(giant, attacker, part, colossusBase, kind)
 		return giantCode(result), if result then result.dealt else 0
 	end
 	local humanoid = humanoidOf(part)
-	local character = attacker.Character
 	if not humanoid or humanoid.Health <= 0 or (character and humanoid:IsDescendantOf(character)) then
 		return nil, 0
 	end
+	local victim = Soldiers.get(humanoid.Parent)
+	if victim and not Soldiers.areEnemies(attacker, victim.combatant) then
+		return "Friendly", 0
+	end
 	local isHead = kind == "Bullet" and (part.Name == "Head" or part:GetAttribute("HitZone") == "Head")
 	local damage = if isHead then math.floor(soldierDamage * headMultiplier + 0.5) else soldierDamage
-	humanoid:TakeDamage(damage)
-	if humanoid.Health <= 0 then
-		return "Kill", damage
+	local dealt = hurtHumanoid(humanoid, attacker, damage, weaponId)
+	if dealt <= 0 then
+		return nil, 0
 	end
-	return if isHead then "Head" else "Body", damage
+	if humanoid.Health <= 0 then
+		return "Kill", dealt
+	end
+	return if isHead then "Head" else "Body", dealt
 end
 
-local function confirm(player: Player, prefix: string, code: string?, amount: number, position: Vector3)
-	if code then
+local function confirm(player: Player?, prefix: string, code: string?, amount: number, position: Vector3)
+	if code and code ~= "Friendly" and player then
 		hitConfirmed:FireClient(player, prefix .. code, amount, position)
 	end
 end
 
 local function onEquip(player: Player, weaponId: any)
-	if typeof(weaponId) ~= "string" or not table.find(Combat.Loadout, weaponId) then
+	local state = stateOf(player)
+	if typeof(weaponId) ~= "string" or not table.find(state.loadout, weaponId) then
 		return
 	end
-	local state = stateOf(player)
 	state.equipped = weaponId
 	local character = player.Character
 	local loadout = character and character:FindFirstChild("Loadout")
@@ -194,12 +255,86 @@ local function canShoot(state: ShooterState, weaponId: string, weapon: any): Amm
 	return ammo
 end
 
+-- The ray directions in a shot: one for most guns, up to `pellets` for the trench gun.
+local function shotDirections(weapon: any, direction: any): { Vector3 }?
+	local list: { Vector3 } = {}
+	if typeof(direction) == "table" then
+		for i, value in direction do
+			if typeof(i) ~= "number" or i > (weapon.pellets or 1) then
+				return nil
+			end
+			if not isVector(value) or value.Magnitude < 0.5 then
+				return nil
+			end
+			table.insert(list, value.Unit)
+		end
+	elseif isVector(direction) and direction.Magnitude >= 0.5 then
+		list[1] = direction.Unit
+	end
+	return if #list > 0 then list else nil
+end
+
+-- Casts every ray of a shot from `origin`, applies damage, draws tracers for everyone but the
+-- shooter, and returns the best hit code, the total damage and where it landed.
+local function resolveShot(
+	character: Model,
+	weaponId: string,
+	weapon: any,
+	origin: Vector3,
+	directions: { Vector3 },
+	shooter: Player?
+): (string?, number, Vector3?)
+	local params = excludeParams(character)
+	local muzzle = character:FindFirstChild(weaponId, true)
+	local muzzleAttachment = muzzle and muzzle:FindFirstChild("Muzzle", true)
+	local head = character:FindFirstChild("Head")
+	local from = if muzzleAttachment and muzzleAttachment:IsA("Attachment")
+		then muzzleAttachment.WorldPosition
+		elseif head and head:IsA("BasePart") then head.Position
+		else origin
+	local bestCode: string? = nil
+	local total = 0
+	local where: Vector3? = nil
+	for i, unit in directions do
+		local result = workspace:Raycast(origin, unit * weapon.range, params)
+		local endPosition = if result then result.Position else origin + unit * weapon.range
+		if i <= 3 then -- a few tracers per shell is plenty
+			for _, other in Players:GetPlayers() do
+				if other ~= shooter then
+					shotFired:FireClient(other, shooter, from, endPosition)
+				end
+			end
+		end
+		if result and result.Instance:IsA("BasePart") then
+			local damage = CombatMath.bulletDamage(weaponId, (result.Position - origin).Magnitude, false)
+			local code, dealt = applyHit(
+				character,
+				result.Instance,
+				"Bullet",
+				damage,
+				damage,
+				weapon.headMultiplier,
+				weaponId
+			)
+			if code then
+				total += dealt
+				where = result.Position
+				if bestCode == nil or code == "Kill" or (code == "Head" and bestCode ~= "Kill") then
+					bestCode = code
+				end
+			end
+		end
+	end
+	return bestCode, total, where
+end
+
 local function onFire(player: Player, weaponId: any, origin: any, direction: any)
 	local weapon = if typeof(weaponId) == "string" then Weapons[weaponId] else nil
-	if not weapon or weapon.kind ~= "Gun" then
+	if not weapon or weapon.kind ~= "Gun" or not isVector(origin) then
 		return
 	end
-	if not isVector(origin) or not isVector(direction) or direction.Magnitude < 0.5 then
+	local directions = shotDirections(weapon, direction)
+	if not directions then
 		return
 	end
 	local character, _, _ = aliveCharacter(player)
@@ -213,26 +348,9 @@ local function onFire(player: Player, weaponId: any, origin: any, direction: any
 	if not canShoot(stateOf(player), weaponId, weapon) then
 		return
 	end
-
-	local unit = (direction :: Vector3).Unit
-	local result = workspace:Raycast(origin, unit * weapon.range, excludeParams(character))
-	local endPosition = if result then result.Position else origin + unit * weapon.range
-
-	local muzzle = character:FindFirstChild(weaponId, true)
-	local muzzleAttachment = muzzle and muzzle:FindFirstChild("Muzzle", true)
-	local from = if muzzleAttachment and muzzleAttachment:IsA("Attachment")
-		then muzzleAttachment.WorldPosition
-		else head.Position
-	for _, other in Players:GetPlayers() do
-		if other ~= player then
-			shotFired:FireClient(other, player, from, endPosition)
-		end
-	end
-
-	if result and result.Instance:IsA("BasePart") then
-		local damage = CombatMath.bulletDamage(weaponId, (result.Position - origin).Magnitude, false)
-		local code, dealt = applyHit(player, result.Instance, "Bullet", damage, damage, weapon.headMultiplier)
-		confirm(player, "", code, dealt, result.Position)
+	local code, total, where = resolveShot(character, weaponId, weapon, origin, directions, player)
+	if where then
+		confirm(player, "", code, total, where)
 	end
 end
 
@@ -260,6 +378,7 @@ local function explode(pike: Pike)
 	local position = pike.part.Position
 	pike.part:Destroy()
 	local owner = pike.owner
+	local attacker = combatantOf(owner.Character)
 
 	local blast = Instance.new("Explosion")
 	blast.Position = position
@@ -297,7 +416,7 @@ local function explode(pike: Pike)
 		local target = if (core.Position - position).Magnitude <= Pikes.coreRadius + core.Size.X / 2
 			then core
 			else part
-		local result = giants:Damage(giant, target, Pikes.colossusDamage, "Blast")
+		local result = hitGiant(giant, attacker, target, Pikes.colossusDamage, "Blast")
 		local code = giantCode(result)
 		if result then
 			total += result.dealt
@@ -307,12 +426,18 @@ local function explode(pike: Pike)
 		end
 	end
 	for humanoid, part in humanoids do
+		local victim = Soldiers.get(humanoid.Parent)
+		if victim and not Soldiers.areEnemies(attacker, victim.combatant) then
+			continue
+		end
 		local distance = (part.Position - position).Magnitude
 		local scale = 1 - 0.7 * math.clamp(distance / Pikes.radius, 0, 1)
 		local damage = math.floor(Pikes.soldierDamage * scale + 0.5)
-		humanoid:TakeDamage(damage)
-		total += damage
-		bestCode = if humanoid.Health <= 0 then "Kill" else (bestCode or "Body")
+		local dealt = hurtHumanoid(humanoid, attacker, damage, "BlastPikes")
+		if dealt > 0 then
+			total += dealt
+			bestCode = if humanoid.Health <= 0 then "Kill" else (bestCode or "Body")
+		end
 	end
 	confirm(owner, "Blast", bestCode, total, position)
 end
@@ -437,11 +562,11 @@ end
 
 -- Supply crates refill the Blast Pike reserve.
 local function refillAtCrates()
-	local reserve = Pikes.reserve
 	for _, player in Players:GetPlayers() do
 		local _, root, _ = aliveCharacter(player)
 		local state = states[player]
 		local ammo = state and state.ammo.BlastPikes
+		local reserve = pikeReserve(classOf(player))
 		if root and ammo and ammo.reserve < reserve then
 			for _, crate in CollectionService:GetTagged("SupplyCrate") do
 				if
@@ -503,8 +628,15 @@ local function onMelee(player: Player, look: any)
 		end
 	end
 	if hitPart then
-		local code, dealt =
-			applyHit(player, hitPart, "Blade", Blade.soldierDamage, Blade.colossusDamage * multiplier, 1)
+		local code, dealt = applyHit(
+			character,
+			hitPart,
+			"Blade",
+			Blade.soldierDamage,
+			Blade.colossusDamage * multiplier,
+			1,
+			"RigSabres"
+		)
 		confirm(player, "Blade", code, dealt, hitPosition)
 	end
 end
@@ -512,7 +644,8 @@ end
 -- Soldiers ---------------------------------------------------------------------------------
 
 local function setupCharacter(player: Player, character: Model)
-	states[player] = freshState()
+	local state = freshState(player)
+	states[player] = state
 	local humanoid = character:WaitForChild("Humanoid", 10)
 	if not humanoid or not humanoid:IsA("Humanoid") then
 		return
@@ -526,7 +659,11 @@ local function setupCharacter(player: Player, character: Model)
 		waited += task.wait(0.1)
 	end
 	if character.Parent then
-		Gear.equip(character)
+		Gear.equip(character, state.loadout)
+		local faction = player:GetAttribute("Faction")
+		if typeof(faction) == "string" then
+			Gear.uniform(character, faction)
+		end
 		local loadout = character:FindFirstChild("Loadout")
 		if loadout then
 			Gear.show(loadout, stateOf(player).equipped)
@@ -543,8 +680,69 @@ local function onPlayer(player: Player)
 	end
 end
 
+-- Bots ------------------------------------------------------------------------------------
+
+-- Fires a bot's gun. The bot keeps its own ammo and timing; this casts the rays, applies the
+-- damage and draws the tracers. Returns the best hit code.
+function CombatService:BotFire(
+	character: Model,
+	weaponId: string,
+	origin: Vector3,
+	directions: { Vector3 }
+): string?
+	local weapon = Weapons[weaponId]
+	if not weapon or weapon.kind ~= "Gun" then
+		return nil
+	end
+	local code = resolveShot(character, weaponId, weapon, origin, directions, nil)
+	return code
+end
+
+-- A bot's sabre strike on whatever is right in front of it. Faster bots hit giants harder,
+-- the same as players.
+function CombatService:BotMelee(character: Model, root: BasePart, look: Vector3): string?
+	if look.Magnitude < 0.1 then
+		return nil
+	end
+	local params = excludeParams(character)
+	local unit = look.Unit
+	local hitPart: BasePart? = nil
+	local cast = workspace:Spherecast(root.Position, Blade.radius, unit * Blade.range, params)
+	if cast and cast.Instance:IsA("BasePart") then
+		hitPart = cast.Instance
+	else
+		-- Already pressed against the target: check what is right here, preferring a Boiler Core.
+		local overlap = OverlapParams.new()
+		overlap.FilterType = Enum.RaycastFilterType.Exclude
+		overlap.FilterDescendantsInstances = params.FilterDescendantsInstances
+		for _, part in workspace:GetPartBoundsInRadius(root.Position + unit * 4, 6, overlap) do
+			if part:GetAttribute("Region") == "Core" then
+				hitPart = part
+				break
+			elseif not hitPart and (giants:FromPart(part) or humanoidOf(part)) then
+				hitPart = part
+			end
+		end
+	end
+	if not hitPart then
+		return nil
+	end
+	local multiplier = CombatMath.bladeMultiplier(root.AssemblyLinearVelocity.Magnitude)
+	local code = applyHit(
+		character,
+		hitPart,
+		"Blade",
+		Blade.soldierDamage,
+		Blade.colossusDamage * multiplier,
+		1,
+		"RigSabres"
+	)
+	return code
+end
+
 function CombatService:Init(services: { [string]: any })
 	giants = services.GiantService
+	match = services.MatchService
 	hitConfirmed = Net.event("HitConfirmed")
 	shotFired = Net.event("ShotFired")
 	ammoSync = Net.event("AmmoSync")

@@ -1,7 +1,8 @@
 --!strict
 -- Greybox version of the Rail Yards map, built from parts at server start.
--- Layout (north is -Z): soldiers spawn in the south trenches, the Colossus roams the open
--- freight lot in the middle, and train sheds, cranes, smokestacks and the clock tower give
+-- Layout (north is -Z): the Dominion attack from the south trenches toward the clock tower in
+-- the north (see Frontline.luau for the Breakthrough objectives and spawns), the wild Colossus
+-- roams the open freight lot in the middle, and train sheds, cranes, smokestacks and the clock tower give
 -- the Skyhook Rig plenty to hook onto.
 local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -345,7 +346,7 @@ local function sandbags(parent: Instance, from: Vector3, count: number)
 	end
 end
 
-local function supplyCrate(parent: Instance, cframe: CFrame)
+function Arena.supplyCrate(parent: Instance, cframe: CFrame): Model
 	local crate = Build.model("SupplyCrate", parent)
 	local body =
 		Build.part(crate, Vector3.new(4, 3, 4), cframe * CFrame.new(0, 1.5, 0), Palette.Wood, M.WoodPlanks)
@@ -428,7 +429,6 @@ function Arena.build(parent: Instance): Info
 		{ at = Vector3.new(45, 0, 335), scale = 1 },
 		{ at = Vector3.new(-150, 0, 285), scale = 1.3 },
 		{ at = Vector3.new(160, 0, 290), scale = 1.2 },
-		{ at = Vector3.new(-30, 0, -205), scale = 1 },
 		{ at = Vector3.new(210, 0, 260), scale = 1.4 },
 		{ at = Vector3.new(-215, 0, 120), scale = 1.2 },
 	}
@@ -454,28 +454,23 @@ function Arena.build(parent: Instance): Info
 	sandbags(model, Vector3.new(-60, 0, 270), 14)
 	sandbags(model, Vector3.new(16, 0, 270), 14)
 
-	supplyCrate(model, CFrame.new(16, 0, 300))
-	supplyCrate(model, CFrame.new(-106, 0, 30))
-	supplyCrate(model, CFrame.new(0, 102, -238))
-	supplyCrate(model, CFrame.new(-175, 48.3, 40))
-	supplyCrate(model, CFrame.new(175, 48.3, -40))
+	Arena.supplyCrate(model, CFrame.new(16, 0, 300))
+	Arena.supplyCrate(model, CFrame.new(-106, 0, 30))
+	Arena.supplyCrate(model, CFrame.new(0, 102, -238))
+	Arena.supplyCrate(model, CFrame.new(-175, 48.3, 40))
+	Arena.supplyCrate(model, CFrame.new(175, 48.3, -40))
 
 	aetherWell(model, Vector3.new(0, 0, -40))
 
-	local spawnLocation = Instance.new("SpawnLocation")
-	spawnLocation.Name = "SoldierSpawn"
-	spawnLocation.Anchored = true
-	spawnLocation.Size = Vector3.new(12, 1, 12)
-	spawnLocation.CFrame = CFrame.new(0, 0.5, 320)
-	spawnLocation.Color = Palette.Brass
-	spawnLocation.Material = M.DiamondPlate
-	spawnLocation.Neutral = true
-	spawnLocation.Duration = 3
-	spawnLocation.Parent = model
+	-- The defenders' last line north of the clock tower: walls and a crate.
+	sandbags(model, Vector3.new(-50, 0, -300), 10)
+	sandbags(model, Vector3.new(20, 0, -300), 10)
+	warehouse(model, Vector3.new(-110, 0, -330), Vector3.new(36, 30, 28), Palette.Brick)
+	warehouse(model, Vector3.new(110, 0, -335), Vector3.new(30, 38, 30), Palette.Stone)
 
 	return {
 		model = model,
-		spawn = spawnLocation.CFrame,
+		spawn = CFrame.new(0, 3, 300),
 		giantSpawn = CFrame.new(0, 0.4, -40) * CFrame.Angles(0, math.pi, 0),
 		roamMin = Vector3.new(-100, 0.4, -180),
 		roamMax = Vector3.new(100, 0.4, 180),

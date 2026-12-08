@@ -17,9 +17,12 @@ local EVENTS = table.freeze({
 	"HitConfirmed", -- server -> shooter: hit kind, damage, position
 	"AmmoSync", -- server -> client: weapon id, magazine, reserve (pike refills)
 	"Knockback", -- server -> client: velocity to apply to your character
-	"MatchState", -- server -> all clients
-	"BattlePointsChanged", -- server -> client
+	"BattlePointsChanged", -- server -> client: amount gained, reason, new balance
 	"BuyStreak", -- client -> server: streak id
+	"ChooseClass", -- client -> server: class id (used on your next deploy)
+	"Deploy", -- client -> server: spawn now, if your respawn timer is done
+	"KillFeed", -- server -> all: killer name, killer team, victim name, victim team, weapon name
+	"MatchEvent", -- server -> all: kind, title, subtitle (phase changes, overtime, results)
 })
 
 local Net = {}

@@ -9,9 +9,13 @@ export type ClassDef = {
 	id: ClassId,
 	displayName: string,
 	role: string,
+	passive: string,
 	startingWeapon: string,
+	loadout: { string }, -- slots 1 to 4
 	abilities: { string },
 	steamCapacity: number,
+	hookRange: number,
+	pikeReserve: number?,
 }
 
 export type StreakDef = {

@@ -1,6 +1,6 @@
 --!strict
--- WeaponController: the loadout. 1 Kestrel Pistol (default), 2 Harrier Bolt Carbine,
--- 3 Blast Pikes, 4 Rig Sabres; mouse wheel or gamepad Y cycles. F slashes with the sabres
+-- WeaponController: your class loadout. 1 primary (Lever Carbine, Drum Trench Gun or Harrier
+-- Bolt Carbine), 2 Kestrel Pistol, 3 Blast Pikes, 4 Rig Sabres; mouse wheel or gamepad Y cycles. F slashes with the sabres
 -- from any weapon. Shots are drawn right away on this client and sent to CombatService,
 -- which decides what they hit.
 local ContextActionService = game:GetService("ContextActionService")
@@ -9,13 +9,15 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
+local Classes = require(ReplicatedStorage.Shared.Config.Classes)
 local Combat = require(ReplicatedStorage.Shared.Config.Combat)
 local Net = require(ReplicatedStorage.Shared.Net)
 local Palette = require(ReplicatedStorage.Shared.Palette)
 local Effects = require(script.Parent.Parent.Effects)
 
 local Weapons: { [string]: any } = Combat.Weapons :: any
-local Loadout = Combat.Loadout
+-- The current class loadout (slot order). Replaced on every spawn.
+local Loadout: { string } = Combat.Loadout :: any
 local Blade = Combat.Blade
 local player = Players.LocalPlayer
 local rng = Random.new()
@@ -40,6 +42,7 @@ local HOLDS: { [string]: string } = {
 	KestrelPistol = "HoldPistol",
 	HarrierCarbine = "HoldRifle",
 	LeverCarbine = "HoldRifle",
+	DrumTrenchGun = "HoldRifle",
 	BlastPikes = "HoldPike",
 	RigSabres = "HoldSabres",
 }
@@ -73,13 +76,26 @@ local function muzzleOf(model: Model, weaponId: string): Vector3?
 	return nil
 end
 
+local function classLoadout(): ({ string }, any)
+	local class = (Classes.ById :: any)[player:GetAttribute("Class") or Classes.Default]
+		or (Classes.ById :: any)[Classes.Default]
+	return class.loadout, class
+end
+
 local function freshAmmo(): { [string]: Ammo }
+	local class
+	Loadout, class = classLoadout()
 	local ammo = {}
 	for _, id in Loadout do
 		local weapon = Weapons[id]
-		ammo[id] = { magazine = weapon.magazine or 0, reserve = weapon.reserve or math.huge }
+		local reserve = if id == "BlastPikes" then class.pikeReserve or weapon.reserve else weapon.reserve
+		ammo[id] = { magazine = weapon.magazine or 0, reserve = reserve or math.huge }
 	end
 	return ammo
+end
+
+function WeaponController.Loadout(_self: Self): { string }
+	return Loadout
 end
 
 function WeaponController.Current(self: Self): any
@@ -194,7 +210,11 @@ function WeaponController._fireGun(self: Self, model: Model, weapon: any)
 	end
 	local camera = workspace.CurrentCamera
 	local origin = camera.CFrame.Position
-	local direction = spread(camera.CFrame.LookVector, self:CurrentSpread())
+	local pellets = weapon.pellets or 1
+	local directions: { Vector3 } = {}
+	for _ = 1, pellets do
+		table.insert(directions, spread(camera.CFrame.LookVector, self:CurrentSpread()))
+	end
 
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
@@ -204,16 +224,19 @@ function WeaponController._fireGun(self: Self, model: Model, weapon: any)
 		table.insert(exclude, effects)
 	end
 	params.FilterDescendantsInstances = exclude
-	local hit = workspace:Raycast(origin, direction * weapon.range, params)
-	local endPosition = if hit then hit.Position else origin + direction * weapon.range
-
 	local from = muzzleOf(model, self.equipped) or origin
-	Effects.tracer(from, endPosition)
-	Effects.muzzleFlash(from)
-	if hit then
-		Effects.impact(hit.Position, Palette.Steam)
+	for i, direction in directions do
+		local hit = workspace:Raycast(origin, direction * weapon.range, params)
+		local endPosition = if hit then hit.Position else origin + direction * weapon.range
+		if i <= 3 then
+			Effects.tracer(from, endPosition)
+		end
+		if hit then
+			Effects.impact(hit.Position, Palette.Steam)
+		end
 	end
-	remotes.FireWeapon:FireServer(self.equipped, origin, direction)
+	Effects.muzzleFlash(from)
+	remotes.FireWeapon:FireServer(self.equipped, origin, if pellets > 1 then directions else directions[1])
 	self:_afterShot(weapon)
 end
 
@@ -377,7 +400,8 @@ function WeaponController.Start(self: Self)
 		self.triggerHeld = false
 		self.ammo = freshAmmo()
 		self.equipped = "" -- forces Equip to run
-		self:Equip(Combat.DefaultWeapon)
+		self:Equip(Loadout[1])
+		controllers.UIController:SetSlots(Loadout)
 		controllers.UIController:SetReloading(false)
 	end)
 	controllers.CameraController.aimFov = self:Current().aimFov
