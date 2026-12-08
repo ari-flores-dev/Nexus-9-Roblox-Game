@@ -50,7 +50,8 @@ function GiantService:Start()
 				Colossus.destroy(giant)
 				table.remove(giants, i)
 				if wildEnabled then
-					local wait = math.max(0, Match.WildColossus.respawnSeconds - Combat.Colossus.respawnSeconds)
+					local wait =
+						math.max(0, Match.WildColossus.respawnSeconds - Combat.Colossus.respawnSeconds)
 					nextWildAt = os.clock() + wait
 				end
 			end

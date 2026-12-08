@@ -334,7 +334,14 @@ function Gear.uniform(character: Model, faction: string)
 	end
 	local model = Build.model("Uniform")
 	local concord = faction == "BrassConcord"
-	local function add(to: BasePart, size: Vector3, offset: CFrame, color: Color3, material: Enum.Material, shape: Enum.PartType?)
+	local function add(
+		to: BasePart,
+		size: Vector3,
+		offset: CFrame,
+		color: Color3,
+		material: Enum.Material,
+		shape: Enum.PartType?
+	)
 		local part = Build.part(nil, size, to.CFrame * offset, color, material)
 		if shape then
 			part.Shape = shape
@@ -346,31 +353,69 @@ function Gear.uniform(character: Model, faction: string)
 	local top = headSize.Y / 2
 	if concord then
 		local leather = Color3.fromRGB(96, 66, 42)
-		add(head, Vector3.new(headSize.X * 1.08, headSize.Y * 0.5, headSize.Z * 1.08), CFrame.new(0, top * 0.62, 0.02), leather, M.Leather)
+		add(
+			head,
+			Vector3.new(headSize.X * 1.08, headSize.Y * 0.5, headSize.Z * 1.08),
+			CFrame.new(0, top * 0.62, 0.02),
+			leather,
+			M.Leather
+		)
 		for _, x in { -1, 1 } do
-			add(head, Vector3.new(0.2, headSize.Y * 0.5, headSize.Z * 0.5), CFrame.new(x * headSize.X * 0.53, 0, 0.05), leather, M.Leather)
+			add(
+				head,
+				Vector3.new(0.2, headSize.Y * 0.5, headSize.Z * 0.5),
+				CFrame.new(x * headSize.X * 0.53, 0, 0.05),
+				leather,
+				M.Leather
+			)
 		end
-		add(head, Vector3.new(headSize.X * 0.98, 0.16, 0.12), CFrame.new(0, top * 0.38, -headSize.Z * 0.52), Palette.Soot, M.Leather)
+		add(
+			head,
+			Vector3.new(headSize.X * 0.98, 0.16, 0.12),
+			CFrame.new(0, top * 0.38, -headSize.Z * 0.52),
+			Palette.Soot,
+			M.Leather
+		)
 		for _, x in { -0.22, 0.22 } do
 			add(
 				head,
 				Vector3.new(0.14, 0.34, 0.34),
-				CFrame.new(x * headSize.X * 1.6, top * 0.38, -headSize.Z * 0.56) * CFrame.Angles(0, math.pi / 2, 0),
+				CFrame.new(x * headSize.X * 1.6, top * 0.38, -headSize.Z * 0.56)
+					* CFrame.Angles(0, math.pi / 2, 0),
 				Palette.Brass,
 				M.Metal,
 				Enum.PartType.Cylinder
 			)
 		end
 	else
-		add(head, Vector3.new(headSize.X * 1.18, headSize.Y * 0.42, headSize.Z * 1.18), CFrame.new(0, top * 0.72, 0), Palette.Gunmetal, M.Metal)
-		add(head, Vector3.new(headSize.X * 1.4, 0.12, headSize.Z * 1.4), CFrame.new(0, top * 0.48, 0.05), Palette.Gunmetal, M.Metal)
+		add(
+			head,
+			Vector3.new(headSize.X * 1.18, headSize.Y * 0.42, headSize.Z * 1.18),
+			CFrame.new(0, top * 0.72, 0),
+			Palette.Gunmetal,
+			M.Metal
+		)
+		add(
+			head,
+			Vector3.new(headSize.X * 1.4, 0.12, headSize.Z * 1.4),
+			CFrame.new(0, top * 0.48, 0.05),
+			Palette.Gunmetal,
+			M.Metal
+		)
 		-- Gas mask: a dark face plate, two glass eyes and a filter can.
-		add(head, Vector3.new(headSize.X * 0.9, headSize.Y * 0.55, 0.2), CFrame.new(0, -top * 0.15, -headSize.Z * 0.5), Palette.Soot, M.Rubber)
+		add(
+			head,
+			Vector3.new(headSize.X * 0.9, headSize.Y * 0.55, 0.2),
+			CFrame.new(0, -top * 0.15, -headSize.Z * 0.5),
+			Palette.Soot,
+			M.Rubber
+		)
 		for _, x in { -0.2, 0.2 } do
 			add(
 				head,
 				Vector3.new(0.1, 0.3, 0.3),
-				CFrame.new(x * headSize.X * 1.4, top * 0.05, -headSize.Z * 0.6) * CFrame.Angles(0, math.pi / 2, 0),
+				CFrame.new(x * headSize.X * 1.4, top * 0.05, -headSize.Z * 0.6)
+					* CFrame.Angles(0, math.pi / 2, 0),
 				Palette.Dominion,
 				M.Glass,
 				Enum.PartType.Cylinder
@@ -389,8 +434,20 @@ function Gear.uniform(character: Model, faction: string)
 	local torsoSize = torso.Size
 	local cloth = if concord then Color3.fromRGB(92, 96, 58) else Color3.fromRGB(54, 50, 54)
 	local accent = if concord then Palette.Concord else Palette.Dominion
-	add(torso, Vector3.new(torsoSize.X * 0.72, torsoSize.Y * 0.95, 0.12), CFrame.new(0, -0.05, -torsoSize.Z / 2 - 0.04), cloth, M.Fabric)
-	add(torso, Vector3.new(torsoSize.X * 0.74, 0.22, 0.14), CFrame.new(0, torsoSize.Y * 0.32, -torsoSize.Z / 2 - 0.06), accent, M.Fabric)
+	add(
+		torso,
+		Vector3.new(torsoSize.X * 0.72, torsoSize.Y * 0.95, 0.12),
+		CFrame.new(0, -0.05, -torsoSize.Z / 2 - 0.04),
+		cloth,
+		M.Fabric
+	)
+	add(
+		torso,
+		Vector3.new(torsoSize.X * 0.74, 0.22, 0.14),
+		CFrame.new(0, torsoSize.Y * 0.32, -torsoSize.Z / 2 - 0.06),
+		accent,
+		M.Fabric
+	)
 	add(
 		torso,
 		Vector3.new(0.5, 0.5, 0.1),
@@ -401,7 +458,13 @@ function Gear.uniform(character: Model, faction: string)
 	-- Shoulder band on the left arm, the quickest tell at range.
 	local arm = character:FindFirstChild(if isR15 then "LeftUpperArm" else "Left Arm")
 	if arm and arm:IsA("BasePart") then
-		add(arm, arm.Size * Vector3.new(1.12, 0.3, 1.12), CFrame.new(0, arm.Size.Y * 0.18, 0), accent, M.Fabric)
+		add(
+			arm,
+			arm.Size * Vector3.new(1.12, 0.3, 1.12),
+			CFrame.new(0, arm.Size.Y * 0.18, 0),
+			accent,
+			M.Fabric
+		)
 	end
 	model.Parent = character
 end

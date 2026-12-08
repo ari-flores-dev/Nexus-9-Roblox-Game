@@ -121,7 +121,12 @@ end
 
 -- Building ---------------------------------------------------------------------------------
 
-local function loadTrack(animator: Animator, id: string, priority: Enum.AnimationPriority, looped: boolean): AnimationTrack?
+local function loadTrack(
+	animator: Animator,
+	id: string,
+	priority: Enum.AnimationPriority,
+	looped: boolean
+): AnimationTrack?
 	local animation = Instance.new("Animation")
 	animation.AnimationId = id
 	local ok, track = pcall(function()
@@ -252,7 +257,8 @@ local function spawnBot(bot: Bot)
 	local holdName = HOLDS[bot.weaponId]
 	local holdId = holdName and (Animations :: any)[holdName]
 	if holdId and holdId ~= 0 then
-		local hold = loadTrack(animator :: Animator, `rbxassetid://{holdId}`, Enum.AnimationPriority.Action, true)
+		local hold =
+			loadTrack(animator :: Animator, `rbxassetid://{holdId}`, Enum.AnimationPriority.Action, true)
 		if hold then
 			hold:Play(0.2)
 			bot.tracks.Hold = hold
@@ -533,7 +539,7 @@ local function think(bot: Bot, dt: number)
 		end
 		local toTarget = flat(target.root.Position - root.Position)
 		local side = toTarget.Unit:Cross(Vector3.yAxis) * bot.strafe
-		local closeIn = if (bot.weaponId == "DrumTrenchGun") then toTarget.Unit * 0.6 else Vector3.zero
+		local closeIn = if bot.weaponId == "DrumTrenchGun" then toTarget.Unit * 0.6 else Vector3.zero
 		humanoid:MoveTo(root.Position + (side + closeIn) * 10)
 	else
 		moveAlongPath(bot)
@@ -666,7 +672,9 @@ function BotService:Reconcile()
 		return
 	end
 	for _, team in { Match.Attackers, Match.Defenders } do
-		local want = if Match.fillWithBots then math.max(0, Match.teamSize - services.MatchService:CountHumans(team)) else 0
+		local want = if Match.fillWithBots
+			then math.max(0, Match.teamSize - services.MatchService:CountHumans(team))
+			else 0
 		local mine: { Bot } = {}
 		local used: { [number]: boolean } = {}
 		for _, bot in bots do

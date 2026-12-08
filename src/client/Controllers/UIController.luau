@@ -1,7 +1,8 @@
 --!strict
--- UIController: the prototype HUD. Crosshair and hit markers, health and Steam gauges, hook
+-- UIController: the combat HUD. Crosshair and hit markers, health and Steam gauges, hook
 -- lamps that light when a surface is in range, ammo, the Colossus health bar, short notices,
--- and a controls card (H to hide). The shop and streak menu come in steps 3 and 4.
+-- and a controls card (H to hide). Match UI (deploy screen, objectives, scoreboard) lives in
+-- MatchController.
 local CollectionService = game:GetService("CollectionService")
 local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
@@ -31,7 +32,7 @@ local CORE_SPOT_NAMES: { [string]: string } = {
 local CONTROLS = {
 	"WASD  move (any direction)    Mouse  look",
 	"Left click  fire    Right click  aim",
-	"1 Pistol  2 Carbine  3 Blast Pikes  4 Sabres",
+	"1 Primary  2 Pistol  3 Blast Pikes  4 Sabres",
 	"Mouse wheel  switch    F  sabre slash",
 	"Shift  sprint    C / Ctrl  crouch",
 	"C while sprinting  slide (hold to dive)",
@@ -42,7 +43,8 @@ local CONTROLS = {
 	"In the air: WASD steers with the camera",
 	"   Shift  steam dash    C  dive down",
 	"R  reload    Middle mouse  swap shoulder",
-	"Left Alt  free the cursor    H  hide this",
+	"Tab  scoreboard    Left Alt  free the cursor",
+	"H  hide this card",
 }
 
 type Bar = { frame: Frame, fill: Frame, label: TextLabel }
@@ -69,6 +71,8 @@ local giantPanel: Frame
 local giantBar: Bar
 local giantInfo: TextLabel
 local help: Frame
+local status: Frame
+local ammoPanel: Frame
 local crosshairKick = 0
 local noticeToken = 0
 local hitToken = 0
@@ -226,7 +230,7 @@ local function build()
 	})
 
 	-- Bottom left: health, Steam and the two hook lamps.
-	local status = new("Frame", {
+	status = new("Frame", {
 		Parent = gui,
 		AnchorPoint = Vector2.new(0, 1),
 		Position = UDim2.new(0, 24, 1, -24),
@@ -260,7 +264,7 @@ local function build()
 	})
 
 	-- Bottom right: ammo.
-	local ammoPanel = new("Frame", {
+	ammoPanel = new("Frame", {
 		Parent = gui,
 		AnchorPoint = Vector2.new(1, 1),
 		Position = UDim2.new(1, -24, 1, -24),
@@ -318,7 +322,7 @@ local function build()
 	giantPanel = new("Frame", {
 		Parent = gui,
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 52),
+		Position = UDim2.new(0.5, 0, 0, 128), -- below the objective bar
 		Size = UDim2.fromOffset(520, 70),
 		BackgroundTransparency = 1,
 		Visible = false,
@@ -354,7 +358,7 @@ local function build()
 		Size = UDim2.new(1, -28, 0, 26),
 		Font = TITLE_FONT,
 		TextSize = 22,
-		Text = "NEXUS 9 · COMBAT PROTOTYPE",
+		Text = "NEXUS 9 · BREAKTHROUGH",
 		TextColor3 = Palette.Brass,
 		TextXAlignment = Enum.TextXAlignment.Left,
 	})
@@ -394,6 +398,13 @@ function UIController.SetWeapon(_self: Self, slot: number, name: string)
 		local active = i == slot
 		box.BackgroundColor3 = if active then Palette.DarkBrass else INK
 		box.TextColor3 = if active then Palette.Parchment else Palette.Stone
+	end
+end
+
+-- Names the four slot boxes after the class loadout (shown on hover in Studio's explorer).
+function UIController.SetSlots(_self: Self, loadout: { string })
+	for i, box in slotBoxes do
+		box.Name = loadout[i] or `Slot{i}`
 	end
 end
 
@@ -485,6 +496,10 @@ local function update(dt: number)
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 
+	-- Hide the combat HUD while you are not on the field (deploy screen, results).
+	local onField = humanoid ~= nil and humanoid.Health > 0
+	status.Visible = onField
+	ammoPanel.Visible = onField
 	if humanoid then
 		setBar(healthBar, humanoid.Health / humanoid.MaxHealth, `HEALTH  {math.ceil(humanoid.Health)}`)
 	end
@@ -501,7 +516,7 @@ local function update(dt: number)
 	-- Crosshair arms sit further out with more spread, plus a little kick per shot.
 	crosshairKick = math.max(0, crosshairKick - dt * 60)
 	local gap = 6 + controllers.WeaponController:CurrentSpread() * 6 + crosshairKick
-	crosshair.Visible = not controllers.CameraController.cursorFree
+	crosshair.Visible = onField and not controllers.CameraController.cursorFree
 	crosshairArms[1].Position = UDim2.fromOffset(-gap - 5, 0)
 	crosshairArms[2].Position = UDim2.fromOffset(gap + 5, 0)
 	crosshairArms[3].Position = UDim2.fromOffset(0, -gap - 5)

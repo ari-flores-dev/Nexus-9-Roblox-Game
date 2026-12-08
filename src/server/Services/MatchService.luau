@@ -83,7 +83,13 @@ local function syncEntry(c: Combatant)
 	c.entry:SetAttribute("Score", c.score)
 end
 
-function MatchService:CreateCombatant(name: string, team: string, class: string, player: Player?, bot: any?): Combatant
+function MatchService:CreateCombatant(
+	name: string,
+	team: string,
+	class: string,
+	player: Player?,
+	bot: any?
+): Combatant
 	local entry = Instance.new("Configuration")
 	entry.Name = if player then `Player_{player.UserId}` else `Bot_{name}`
 	entry:SetAttribute("IsBot", player == nil)
@@ -372,7 +378,11 @@ local function completeObjective(o: ObjectiveState, inside: { Soldiers.Soldier }
 		end
 	end
 	if remaining > 0 then
-		remotes.MatchEvent:FireAllClients("Objective", `{o.def.name} has fallen`, `{remaining} left in this phase`)
+		remotes.MatchEvent:FireAllClients(
+			"Objective",
+			`{o.def.name} has fallen`,
+			`{remaining} left in this phase`
+		)
 		return
 	end
 	if phase >= #layout.phases then
@@ -385,7 +395,11 @@ local function completeObjective(o: ObjectiveState, inside: { Soldiers.Soldier }
 	setClock(math.max(0, endsAt - now()) + bonus)
 	startPhase(phase + 1)
 	local nextDef = layout.phases[phase]
-	remotes.MatchEvent:FireAllClients("Phase", `Phase {phase}: {nextDef.name}`, `+{bonus // 60}:{string.format("%02d", bonus % 60)} on the clock. Spawns move up`)
+	remotes.MatchEvent:FireAllClients(
+		"Phase",
+		`Phase {phase}: {nextDef.name}`,
+		`+{bonus // 60}:{string.format("%02d", bonus % 60)} on the clock. Spawns move up`
+	)
 end
 
 local function tickObjectives(dt: number)
@@ -432,7 +446,11 @@ local function tickObjectives(dt: number)
 			if not overtime then
 				overtime = true
 				stateFolder:SetAttribute("Overtime", true)
-				remotes.MatchEvent:FireAllClients("Overtime", "Overtime", "Clear the attackers off the objective!")
+				remotes.MatchEvent:FireAllClients(
+					"Overtime",
+					"Overtime",
+					"Clear the attackers off the objective!"
+				)
 			end
 		else
 			endMatch(Match.Defenders)
@@ -547,7 +565,11 @@ function MatchService:BeginBattle()
 	services.GiantService:SetWild(true, Match.WildColossus.firstAfterSeconds)
 	services.BotService:Reconcile()
 	local def = layout.phases[1]
-	remotes.MatchEvent:FireAllClients("Phase", `Phase 1: {def.name}`, "Breakthrough. The Dominion attack, the Concord defend")
+	remotes.MatchEvent:FireAllClients(
+		"Phase",
+		`Phase 1: {def.name}`,
+		"Breakthrough. The Dominion attack, the Concord defend"
+	)
 	for player in combatants do
 		task.spawn(spawnPlayer, player)
 	end

@@ -154,7 +154,13 @@ local function giantCode(result: any): string?
 end
 
 -- Damages a Colossus and lets MatchService credit core breaks and kills.
-local function hitGiant(giant: any, attacker: Soldiers.Combatant?, part: BasePart, base: number, kind: CombatMath.DamageKind): any
+local function hitGiant(
+	giant: any,
+	attacker: Soldiers.Combatant?,
+	part: BasePart,
+	base: number,
+	kind: CombatMath.DamageKind
+): any
 	local result = giants:Damage(giant, part, base, kind)
 	if result and match then
 		match:OnGiantHit(attacker, result)
@@ -164,7 +170,12 @@ end
 
 -- Damages a humanoid: soldiers go through the registry (teams, kill credit), anything else
 -- (training dummies) just takes the damage. Returns the damage dealt.
-local function hurtHumanoid(humanoid: Humanoid, attacker: Soldiers.Combatant?, amount: number, weaponId: string): number
+local function hurtHumanoid(
+	humanoid: Humanoid,
+	attacker: Soldiers.Combatant?,
+	amount: number,
+	weaponId: string
+): number
 	local victim = Soldiers.get(humanoid.Parent)
 	if victim then
 		return Soldiers.damage(victim, attacker, amount, weaponId)
@@ -296,8 +307,15 @@ local function resolveShot(
 		end
 		if result and result.Instance:IsA("BasePart") then
 			local damage = CombatMath.bulletDamage(weaponId, (result.Position - origin).Magnitude, false)
-			local code, dealt =
-				applyHit(character, result.Instance, "Bullet", damage, damage, weapon.headMultiplier, weaponId)
+			local code, dealt = applyHit(
+				character,
+				result.Instance,
+				"Bullet",
+				damage,
+				damage,
+				weapon.headMultiplier,
+				weaponId
+			)
 			if code then
 				total += dealt
 				where = result.Position
@@ -666,7 +684,12 @@ end
 
 -- Fires a bot's gun. The bot keeps its own ammo and timing; this casts the rays, applies the
 -- damage and draws the tracers. Returns the best hit code.
-function CombatService:BotFire(character: Model, weaponId: string, origin: Vector3, directions: { Vector3 }): string?
+function CombatService:BotFire(
+	character: Model,
+	weaponId: string,
+	origin: Vector3,
+	directions: { Vector3 }
+): string?
 	local weapon = Weapons[weaponId]
 	if not weapon or weapon.kind ~= "Gun" then
 		return nil
@@ -680,8 +703,15 @@ function CombatService:BotMelee(character: Model, root: BasePart, look: Vector3)
 	local params = excludeParams(character)
 	local cast = workspace:Spherecast(root.Position, Blade.radius, look.Unit * Blade.range, params)
 	if cast and cast.Instance:IsA("BasePart") then
-		local code =
-			applyHit(character, cast.Instance, "Blade", Blade.soldierDamage, Blade.colossusDamage, 1, "RigSabres")
+		local code = applyHit(
+			character,
+			cast.Instance,
+			"Blade",
+			Blade.soldierDamage,
+			Blade.colossusDamage,
+			1,
+			"RigSabres"
+		)
 		return code
 	end
 	return nil

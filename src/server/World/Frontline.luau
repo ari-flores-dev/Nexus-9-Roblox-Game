@@ -102,7 +102,13 @@ local function freightOffice(parent: Instance, position: Vector3): Model
 	Build.part(model, Vector3.new(10, 3, 16), at(1, 1.5, 2), Palette.Wood, M.WoodPlanks) -- loading dock
 	for _, spot in { Vector3.new(-9, 0, 8), Vector3.new(-6, 0, -9), Vector3.new(-12, 0, -4) } do
 		Build.part(model, Vector3.new(4, 4, 4), at(spot.X, 2, spot.Z), Palette.Wood, M.WoodPlanks)
-		Build.part(model, Vector3.new(3.6, 3.6, 3.6), at(spot.X + 0.3, 5.8, spot.Z), Palette.Wood, M.WoodPlanks)
+		Build.part(
+			model,
+			Vector3.new(3.6, 3.6, 3.6),
+			at(spot.X + 0.3, 5.8, spot.Z),
+			Palette.Wood,
+			M.WoodPlanks
+		)
 	end
 	return model
 end
@@ -198,7 +204,13 @@ end
 function Frontline.build(parent: Instance): Layout
 	local folder = Build.model("Frontline", parent)
 
-	local function objective(id: string, name: string, position: Vector3, model: Model, pole: Vector3): Objective
+	local function objective(
+		id: string,
+		name: string,
+		position: Vector3,
+		model: Model,
+		pole: Vector3
+	): Objective
 		model.Name = `Objective_{id}`
 		local ring, pennant = marker(model, position, pole)
 		return { id = id, name = name, position = position, model = model, ring = ring, pennant = pennant }

@@ -82,7 +82,13 @@ function Soldiers.register(combatant: Combatant, character: Model): Soldier?
 		local seen: { [Combatant]: boolean } = {}
 		for _, note in soldier.damage do
 			local by = note.by
-			if by and by ~= killer and by ~= combatant and not seen[by] and now - note.at <= Match.assistWindowSeconds then
+			if
+				by
+				and by ~= killer
+				and by ~= combatant
+				and not seen[by]
+				and now - note.at <= Match.assistWindowSeconds
+			then
 				seen[by] = true
 				table.insert(assists, by)
 			end

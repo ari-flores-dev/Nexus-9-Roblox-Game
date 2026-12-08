@@ -37,11 +37,12 @@ type Body = {
 	steam: ParticleEmitter?,
 }
 
--- Every soldier is a Fusilier in the prototype; classes arrive in step 3.
-local STEAM_CAPACITY: number = (Classes :: any).Fusilier.steamCapacity
+-- Steam tank size and hook range come from your class (set when you deploy).
+local STEAM_CAPACITY: number = (Classes.ById :: any)[Classes.Default].steamCapacity
 
 local RigController = {
 	capacity = STEAM_CAPACITY,
+	hookRange = Rig.hookRange,
 	steam = STEAM_CAPACITY,
 	hooks = {} :: { [string]: Hook },
 	flying = false,
@@ -127,14 +128,16 @@ function RigController._findTarget(self: Self, side: string): RaycastResult?
 			table.insert(exclude, other.Character)
 		end
 	end
-	local effects = workspace:FindFirstChild("Effects")
-	if effects then
-		table.insert(exclude, effects)
+	for _, name in { "Effects", "Bots" } do
+		local folder = workspace:FindFirstChild(name)
+		if folder then
+			table.insert(exclude, folder)
+		end
 	end
 	params.FilterDescendantsInstances = exclude
 	params.RespectCanCollide = true
 
-	local reach = Rig.hookRange + (cf.Position - body.root.Position).Magnitude
+	local reach = self.hookRange + (cf.Position - body.root.Position).Magnitude
 	local angle = math.rad(Rig.hookSideAngleDegrees) * (if side == "Left" then 1 else -1)
 	local directions = {
 		CFrame.fromAxisAngle(cf.UpVector, angle):VectorToWorldSpace(cf.LookVector),
@@ -142,7 +145,7 @@ function RigController._findTarget(self: Self, side: string): RaycastResult?
 	}
 	for _, direction in directions do
 		local hit = workspace:Raycast(cf.Position, direction * reach, params)
-		if hit and (hit.Position - body.root.Position).Magnitude <= Rig.hookRange then
+		if hit and (hit.Position - body.root.Position).Magnitude <= self.hookRange then
 			return hit
 		end
 	end
@@ -535,6 +538,10 @@ function RigController._step(self: Self, dt: number)
 end
 
 function RigController._onCharacter(self: Self, character: Model)
+	local class = (Classes.ById :: any)[player:GetAttribute("Class") or Classes.Default]
+		or (Classes.ById :: any)[Classes.Default]
+	self.capacity = class.steamCapacity
+	self.hookRange = class.hookRange
 	self:DetachAll(false)
 	self.flying = false
 	self.boostHeld = false

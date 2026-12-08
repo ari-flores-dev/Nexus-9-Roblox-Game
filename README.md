@@ -14,10 +14,34 @@ Design doc: see [docs/DESIGN.md](docs/DESIGN.md). Art direction: [docs/ART_DIREC
 3. Run `rojo serve`, open Roblox Studio, and connect with the Rojo plugin.
    To build a place file instead: `rojo build -o Nexus9.rbxl`.
 
-## Playtest the combat prototype
+## Playtest a Breakthrough match
 
-The arena, gear and Colossus are built by code when the game starts, so the place looks empty
-in edit mode. Press **Play** (F5) in Studio to see them.
+The map, objectives, gear and the Colossus are built by code when the game starts, so the
+place looks empty in edit mode. Press **Play** (F5) in Studio to see them.
+
+1. You join a team (the **Iron Dominion** attack, the **Brass Concord** defend) and get the
+   deploy screen. Pick a class with a card or keys 1 to 4. The battle starts after a short
+   countdown and everyone deploys.
+2. Bots fill both teams up to 12 v 12 (`Match.teamSize` and `Match.fillWithBots` in
+   `src/shared/Config/Match.luau`).
+3. Attackers stand on the glowing rings to take objectives; defenders stand on them to stop or
+   undo progress. Phase 1: the Signal Box (A) and Freight Office (B). Phase 2: the two Aether
+   Pumps (C, D). Phase 3: plant charges on the Grand Boiler (E). Each phase adds time to the
+   clock and moves both teams' spawns forward. If the clock runs out the defenders win, unless
+   attackers are still on a point, which starts overtime.
+4. Kills, assists, objectives, healing and Colossus hits earn Battle Points (bottom right).
+   Score streaks to spend them on come in the next increment.
+5. When you go down, the deploy screen comes back: change class if you like and deploy again
+   after the respawn timer. A wild Colossus rises from the Aether Well about a minute in.
+
+| Class | Primary | Passive |
+| --- | --- | --- |
+| Fusilier | Lever Carbine (automatic) | none yet (abilities come later) |
+| Grenadier | Drum Trench Gun (8 pellets) | 10 spare Blast Pikes |
+| Field Officer | Lever Carbine | Heals teammates within 22 studs |
+| Skyhook Ranger | Harrier Bolt Carbine | 150 Steam, 80-stud hooks |
+
+Every class also carries the Kestrel Pistol (2), Blast Pikes (3) and Rig Sabres (4).
 
 | Action | Keys |
 | --- | --- |
@@ -31,17 +55,15 @@ in edit mode. Press **Play** (F5) in Studio to see them.
 | Reel in and boost | Space (hold) while hooked or in the air |
 | Air control | WASD steers along the camera: look up or down to climb or drop |
 | Steam dash / dive down | Shift / C while in the air |
-| Weapons | 1 Kestrel Pistol, 2 Harrier Bolt Carbine, 3 Blast Pikes, 4 Rig Sabres; mouse wheel switches |
+| Weapons | 1 primary, 2 Kestrel Pistol, 3 Blast Pikes, 4 Rig Sabres; mouse wheel switches |
 | Sabre slash | F from any weapon, or left click with the sabres out (much harder at speed; 5x on the Boiler Core) |
 | Reload / swap shoulder | R / middle mouse |
+| Scoreboard | Tab (hold) |
 | Free the cursor / hide help | Left Alt / H |
 
 Gamepad: sticks, RT fire, LT aim, L3 sprint, B crouch / slide, LB / RB hooks, A jump and boost,
-X reload, Y switch weapon, R3 sabre slash, D-pad right swaps shoulder.
-
-Things to try: shoot the training dummies by the trenches, swing between the cranes over the
-freight lot, then hook onto the Colossus's back, boost in and slash the glowing Boiler Core with
-the sabres, or stick a Blast Pike next to it from range (supply crates restock pikes). Shooting a limb enough cripples it; the core moves after every 30% of health lost.
+X reload, Y switch weapon, R3 sabre slash, D-pad right swaps shoulder, Back for the scoreboard.
+On the deploy screen the D-pad picks a class and A deploys.
 
 ## Layout
 
@@ -51,7 +73,8 @@ the sabres, or stick a Blast Pike next to it from range (supply crates restock p
 | `src/server` | ServerScriptService.Server | Bootstrap plus one module per service in `Services/` |
 | `src/client` | StarterPlayerScripts.Client | Bootstrap plus one module per controller in `Controllers/` |
 | `src/character` | StarterCharacterScripts | Scripts that run inside each soldier (health regen) |
-| `src/server/World` | ServerScriptService.Server.World | The greybox arena, gear and training dummies, built from parts |
+| `src/server/World` | ServerScriptService.Server.World | The Rail Yards map, Breakthrough objectives (`Frontline`), gear and uniforms, built from parts |
+| `src/server/Match` | ServerScriptService.Server.Match | `Soldiers`: the registry of every fighter (players and bots), teams and kill credit |
 | `assets/animations` | ServerStorage.NexusAnimations | First-pass R15 KeyframeSequences to upload (see docs/ANIMATIONS.md) |
 | `tools/animations` | (not synced) | Python script that generates those animations |
 | `src/server/Giants` | ServerScriptService.Server.Giants | The Colossus model and its AI |
@@ -68,7 +91,8 @@ Services and controllers expose `Init` and `Start`. The bootstrap calls every `I
 
 1. Design doc and repo skeleton (this commit)
 2. Combat prototype: camera, gun, Skyhook Rig, one AI Colossus
-3. Match layer: teams, classes, Breakthrough mode, Battle Points, streaks, Vessels
+3. Match layer: teams, classes, Breakthrough mode, bots and Battle Points (increment 1, done);
+   score streaks, heroes and Vessels (next increments)
 4. Progression and launch: saved data, levels, shop, boosters, UI, publish checklist
 
 ## Checks
