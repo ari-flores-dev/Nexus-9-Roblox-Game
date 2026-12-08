@@ -91,7 +91,7 @@ return table.freeze({
 			reserve = 6, -- refilled at supply crates
 			reloadSeconds = 2.6,
 			fireInterval = 0.45,
-			speed = 160, -- studs per second
+			speed = 320, -- studs per second
 			gravity = 20, -- slight drop
 			maxFlightSeconds = 3,
 			fuseSeconds = 0.7,
