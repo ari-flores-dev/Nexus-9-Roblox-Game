@@ -312,8 +312,10 @@ function MovementController._step(self: Self, dt: number)
 	-- whose animation is not uploaded yet.
 	local anims = controllers.AnimationController
 	local flying = controllers.RigController:IsFlying()
-	local loop: string? = if flying
-		then "RigFly"
+	local climbing = controllers.RigController.climbing
+	local loop: string? = if climbing and anims:Has("WallClimb")
+		then "WallClimb"
+		elseif flying then "RigFly"
 		elseif s == "Sprint" then "Sprint"
 		elseif s == "Crouch" then (if humanoid.MoveDirection.Magnitude > 0.1
 			then "CrouchWalk"
@@ -322,6 +324,13 @@ function MovementController._step(self: Self, dt: number)
 		elseif s == "Prone" then "Prone"
 		else nil
 	anims:SetGroup("move", loop)
+	if loop == "WallClimb" then
+		-- Climb at the speed you move; hold still and the pose holds too.
+		anims:SetSpeed(
+			"WallClimb",
+			math.clamp(root.AssemblyLinearVelocity.Magnitude / Combat.Rig.climbSpeed, 0, 1.5)
+		)
+	end
 	local animated = s == "Walk" or anims:Has(STATE_ANIMATION[s] or loop)
 	local target = if animated then CFrame.identity else (POSES[s] or CFrame.identity)
 	self.pose = self.pose:Lerp(target, math.min(1, dt * 14))

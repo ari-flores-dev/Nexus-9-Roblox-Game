@@ -43,6 +43,13 @@ function AnimationController.Stop(self: Self, name: string, fade: number?)
 	end
 end
 
+function AnimationController.SetSpeed(self: Self, name: string, speed: number)
+	local track = self.tracks[name]
+	if track and track.IsPlaying then
+		track:AdjustSpeed(speed)
+	end
+end
+
 -- Plays `name` in `group`, stopping whatever that group played before. nil stops the group.
 function AnimationController.SetGroup(self: Self, group: string, name: string?)
 	local current = self.groups[group]

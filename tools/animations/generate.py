@@ -225,6 +225,20 @@ def locomotion():
                           "lsh": (25, 0, -50), "rsh": (25, 0, 50)})
     sequence("RigFly", "Movement", True, [(0, fly_a), (0.6, fly_b), (1.2, fly_a)])
 
+    # Wall climbing: facing the wall, hands reaching up in turn, knees stepping up in turn.
+    climb_a = {
+        "root": {"r": (8, 0, 0), "t": (0, 0, 0.3)},
+        "waist": (-10,),
+        "neck": (-25,),
+        "lsh": (165, -8, 0), "lel": (25,), "lwr": (-20,),
+        "rsh": (110, 8, 0), "rel": (70,), "rwr": (-30,),
+        "lhip": (25,), "lknee": (-40,), "lank": (15,),
+        "rhip": (80,), "rknee": (-110,), "rank": (25,),
+    }
+    climb_b = mirror(climb_a)
+    climb_b["root"] = {"r": (8, 0, 0), "t": (0, 0.15, 0.3)}
+    sequence("WallClimb", "Movement", True, [(0, climb_a), (0.4, climb_b), (0.8, climb_a)])
+
 
 # ---------------------------------------------------------------------------------------
 # One-shot moves (Action2: full body, over weapon holds)
