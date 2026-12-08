@@ -2,11 +2,16 @@
 -- BotService: AI soldiers that fill both teams up to Match.teamSize, so a full 12 v 12
 -- Breakthrough plays even when you test alone.
 --
--- Bots are ordinary R15 characters in their faction's uniform with a real class loadout. They
--- walk to the active objectives with PathfindingService (attackers push onto the points,
--- defenders hold them), shoot the nearest enemy they can see with a short reaction delay and
--- some aim error, slash anyone who gets close, and plink at the wild Colossus's Boiler Core
--- when no soldier is around. They do not use the Skyhook Rig.
+-- Bots are ordinary R15 characters in their faction's uniform with a real class loadout.
+--   Moving: they path to the active objectives with PathfindingService (attackers push onto
+--   the points, some by a flanking route; defenders hold them), keep repositioning inside the
+--   ring, and prefer spots with cover between them and the last enemy they saw.
+--   Fighting: they shoot the nearest enemy they can see after a short reaction delay with some
+--   aim error, strafe and hop while they fight, keep to their gun's best range, fall back to
+--   cover when badly hurt, and slash anyone who gets close.
+--   Skyhook Rig: many bots (every Skyhook Ranger, most Fusiliers) fire cables at rooftops,
+--   cranes and towers to fly toward the objective or away from danger, and hook onto a
+--   Colossus to reel in and slash its Boiler Core.
 local PathfindingService = game:GetService("PathfindingService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
@@ -25,6 +30,15 @@ local Soldier = Combat.Soldier
 local RUN_SPEED = 21
 local MELEE_RANGE = 8
 local CLEAR_BODY_SECONDS = 3.5
+local Rig = Combat.Rig
+
+-- Each weapon's preferred fighting distance; bots step in or back toward it while strafing.
+local BEST_RANGE: { [string]: number } = {
+	DrumTrenchGun = 12,
+	LeverCarbine = 38,
+	KestrelPistol = 28,
+	HarrierCarbine = 90,
+}
 
 -- Roblox's stock R15 animations (free for every game).
 local STOCK: { [string]: string } = {
@@ -32,6 +46,15 @@ local STOCK: { [string]: string } = {
 	Walk = "rbxassetid://507777826",
 	Run = "rbxassetid://507767714",
 	Fall = "rbxassetid://507767968",
+}
+
+type Flight = {
+	anchor: Attachment, -- on the part we hooked (moves with it)
+	hip: Attachment,
+	beam: Beam,
+	rope: number,
+	t: number,
+	giant: boolean, -- hooked onto a Colossus to strike its core
 }
 local HOLDS: { [string]: string } = {
 	KestrelPistol = "HoldPistol",
@@ -102,6 +125,15 @@ type Bot = {
 	strafe: number,
 	nextStrafe: number,
 	nextThink: number,
+	rigUser: boolean,
+	flight: Flight?,
+	nextHook: number,
+	holdUntil: number, -- keep the current spot inside a ring until then
+	flank: Vector3?, -- a side route to take before heading to the goal
+	lastThreat: Vector3?, -- where the last enemy was seen
+	threatAt: number,
+	retreatUntil: number,
+	nextJump: number,
 }
 
 local BotService = {}
@@ -243,6 +275,13 @@ local function spawnBot(bot: Bot)
 	bot.lastHealth = humanoid.Health
 	bot.lastHurt = 0
 	bot.nextThink = clock() + rng:NextNumber(0, Tuning.thinkSeconds)
+	bot.flight = nil
+	bot.nextHook = clock() + rng:NextNumber(1, 3)
+	bot.holdUntil = 0
+	bot.flank = nil
+	bot.lastThreat = nil
+	bot.retreatUntil = 0
+	bot.nextJump = 0
 
 	-- Animations: stock locomotion plus the weapon hold uploaded for players.
 	local animator = humanoid:FindFirstChildOfClass("Animator")
@@ -258,6 +297,14 @@ local function spawnBot(bot: Bot)
 			bot.tracks[name] = track
 		end
 	end
+	local flyId = (Animations :: any).RigFly
+	if flyId and flyId ~= 0 then
+		local fly =
+			loadTrack(animator :: Animator, `rbxassetid://{flyId}`, Enum.AnimationPriority.Movement, true)
+		if fly then
+			bot.tracks.Fly = fly
+		end
+	end
 	local holdName = HOLDS[bot.weaponId]
 	local holdId = holdName and (Animations :: any)[holdName]
 	if holdId and holdId ~= 0 then
@@ -271,7 +318,19 @@ local function spawnBot(bot: Bot)
 	playMove(bot, "Idle")
 end
 
+local function endFlight(bot: Bot)
+	local flight = bot.flight
+	if not flight then
+		return
+	end
+	bot.flight = nil
+	flight.beam:Destroy()
+	flight.anchor:Destroy()
+	flight.hip:Destroy()
+end
+
 local function despawnModel(bot: Bot)
+	endFlight(bot)
 	local model = bot.model
 	bot.model, bot.humanoid, bot.root, bot.soldier = nil, nil, nil, nil
 	bot.alive = false
@@ -347,6 +406,60 @@ end
 
 -- Movement ---------------------------------------------------------------------------------
 
+-- A random point inside an objective ring.
+local function pointInRing(center: Vector3): Vector3
+	local radius = Match.Breakthrough.captureRadius * 0.75
+	local angle = rng:NextNumber() * math.pi * 2
+	local distance = math.sqrt(rng:NextNumber()) * radius
+	return center + Vector3.new(math.cos(angle) * distance, 0, math.sin(angle) * distance)
+end
+
+local function worldParams(bot: Bot): RaycastParams
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local exclude: { Instance } = { bot.model :: Model, folder }
+	for _, name in { "Effects" } do
+		local found = workspace:FindFirstChild(name)
+		if found then
+			table.insert(exclude, found)
+		end
+	end
+	for _, other in Players:GetPlayers() do
+		if other.Character then
+			table.insert(exclude, other.Character)
+		end
+	end
+	params.FilterDescendantsInstances = exclude
+	return params
+end
+
+-- Looks for a spot near `around` with something solid between it and `threat`. Returns the
+-- closest covered spot, or nil.
+local function findCover(bot: Bot, around: Vector3, threat: Vector3, radius: number): Vector3?
+	local params = worldParams(bot)
+	local best: Vector3? = nil
+	local bestDistance = math.huge
+	for _ = 1, 8 do
+		local angle = rng:NextNumber() * math.pi * 2
+		local distance = rng:NextNumber(4, radius)
+		local probe = around + Vector3.new(math.cos(angle) * distance, 30, math.sin(angle) * distance)
+		local ground = workspace:Raycast(probe, Vector3.new(0, -60, 0), params)
+		if ground and ground.Normal.Y > 0.7 then
+			local spot = ground.Position
+			local chest = spot + Vector3.new(0, 2.5, 0)
+			local toThreat = (threat + Vector3.new(0, 2, 0)) - chest
+			local block = workspace:Raycast(chest, toThreat, params)
+			if block and (block.Position - chest).Magnitude < 14 and block.Instance.Anchored then
+				local fromBot = (spot - (bot.root :: BasePart).Position).Magnitude
+				if fromBot < bestDistance then
+					best, bestDistance = spot, fromBot
+				end
+			end
+		end
+	end
+	return best
+end
+
 local function chooseGoal(bot: Bot)
 	local active = services.MatchService:ActiveObjectives()
 	if #active == 0 then
@@ -355,7 +468,8 @@ local function chooseGoal(bot: Bot)
 	end
 	local position = (bot.root :: BasePart).Position
 	local pick = active[1]
-	if bot.combatant.team == Match.Attackers then
+	local attacker = bot.combatant.team == Match.Attackers
+	if attacker then
 		-- Attackers mostly go for the nearest point, with some spread across the others.
 		table.sort(active, function(a, b)
 			return (a.position - position).Magnitude < (b.position - position).Magnitude
@@ -368,11 +482,21 @@ local function chooseGoal(bot: Bot)
 		end)
 		pick = if rng:NextNumber() < 0.6 then active[1] else active[rng:NextInteger(1, #active)]
 	end
-	local radius = Match.Breakthrough.captureRadius * 0.7
-	local angle = rng:NextNumber() * math.pi * 2
-	local distance = rng:NextNumber() * radius
-	bot.goal = pick.position + Vector3.new(math.cos(angle) * distance, 0, math.sin(angle) * distance)
+	local goal = pointInRing(pick.position)
+	-- Prefer a spot in the ring with cover from the last enemy we saw.
+	if bot.lastThreat then
+		goal = findCover(bot, pick.position, bot.lastThreat, Match.Breakthrough.captureRadius * 0.8) or goal
+	end
+	bot.goal = goal
 	bot.goalObjective = pick.id
+	bot.holdUntil = 0
+	-- Some attackers far from the point swing wide and come at it from the side.
+	bot.flank = nil
+	local away = flat(pick.position - position)
+	if attacker and away.Magnitude > 120 and rng:NextNumber() < 0.35 then
+		local side = away.Unit:Cross(Vector3.yAxis) * (if rng:NextNumber() < 0.5 then -1 else 1)
+		bot.flank = position + away * 0.5 + side * rng:NextNumber(50, 80)
+	end
 end
 
 local function computePath(bot: Bot, goal: Vector3)
@@ -411,12 +535,19 @@ end
 local function moveAlongPath(bot: Bot)
 	local humanoid = bot.humanoid :: Humanoid
 	local root = bot.root :: BasePart
-	local goal = bot.goal
+	local goal = bot.flank or bot.goal
 	if not goal then
 		humanoid:MoveTo(root.Position)
 		return
 	end
 	if flat(goal - root.Position).Magnitude < 4 then
+		if bot.flank then
+			bot.flank = nil -- flank point reached: now head for the objective
+			bot.waypoints = {}
+			if bot.goal then
+				computePath(bot, bot.goal)
+			end
+		end
 		humanoid:MoveTo(root.Position)
 		return
 	end
@@ -489,6 +620,133 @@ local function face(bot: Bot, point: Vector3)
 	end
 end
 
+-- Skyhook Rig -----------------------------------------------------------------------------
+
+local function hookRange(bot: Bot): number
+	return (Classes.ById :: any)[bot.combatant.class].hookRange
+end
+
+local function startFlight(bot: Bot, part: BasePart, point: Vector3, giant: boolean)
+	local root = bot.root :: BasePart
+	local humanoid = bot.humanoid :: Humanoid
+	local anchor = Instance.new("Attachment")
+	anchor.Name = "BotHook"
+	anchor.Parent = part
+	anchor.WorldPosition = point
+	local hip = Instance.new("Attachment")
+	hip.Name = "BotHookHip"
+	hip.Position = Vector3.new(0.6, -0.6, 0)
+	hip.Parent = root
+	local beam = Instance.new("Beam")
+	beam.Attachment0 = hip
+	beam.Attachment1 = anchor
+	beam.Width0 = 0.12
+	beam.Width1 = 0.12
+	beam.FaceCamera = true
+	beam.Color = ColorSequence.new(Color3.fromRGB(70, 70, 76))
+	beam.Segments = 1
+	beam.Parent = root
+	bot.flight = {
+		anchor = anchor,
+		hip = hip,
+		beam = beam,
+		rope = (point - root.Position).Magnitude,
+		t = 0,
+		giant = giant,
+	}
+	humanoid.Jump = true
+	humanoid:ChangeState(Enum.HumanoidStateType.Freefall)
+	-- A burst off the ground toward the hook.
+	local toward = (point - root.Position).Unit
+	root.AssemblyLinearVelocity = root.AssemblyLinearVelocity + toward * 35 + Vector3.new(0, 25, 0)
+	playMove(bot, if bot.tracks.Fly then "Fly" else "Fall")
+end
+
+-- Tries to hook something high, in the direction of `toward` (flat). Returns true if it did.
+local function tryTravelHook(bot: Bot, toward: Vector3): boolean
+	local root = bot.root :: BasePart
+	local flatDir = flat(toward)
+	if flatDir.Magnitude < 1 then
+		return false
+	end
+	flatDir = flatDir.Unit
+	local range = hookRange(bot)
+	local params = worldParams(bot)
+	local best: RaycastResult? = nil
+	local bestScore = -math.huge
+	for _, pitch in { 30, 45, 60 } do
+		for _, yaw in { -25, 0, 25 } do
+			local dir = (
+				CFrame.fromAxisAngle(Vector3.yAxis, math.rad(yaw)):VectorToWorldSpace(flatDir)
+					* math.cos(math.rad(pitch))
+				+ Vector3.new(0, math.sin(math.rad(pitch)), 0)
+			).Unit
+			local hit = workspace:Raycast(eye(bot), dir * range, params)
+			if hit and hit.Instance.Anchored and hit.Position.Y > root.Position.Y + 12 then
+				local progress = flat(hit.Position - root.Position):Dot(flatDir)
+				if progress > 10 and progress > bestScore then
+					best, bestScore = hit, progress
+				end
+			end
+		end
+	end
+	if best then
+		startFlight(bot, best.Instance :: BasePart, best.Position, false)
+		return true
+	end
+	return false
+end
+
+-- Hooks onto a Colossus's Boiler Core to reel in and slash it.
+local function tryGiantHook(bot: Bot, core: BasePart): boolean
+	local root = bot.root :: BasePart
+	if (core.Position - root.Position).Magnitude > hookRange(bot) then
+		return false
+	end
+	startFlight(bot, core, core.Position, true)
+	return true
+end
+
+-- Runs every frame while hooked: a reeling pendulum like the players' Rig.
+local function stepFlight(bot: Bot, dt: number)
+	local flight = bot.flight :: Flight
+	local root = bot.root :: BasePart
+	flight.t += dt
+	if not flight.anchor.Parent or not flight.anchor:IsDescendantOf(workspace) then
+		endFlight(bot)
+		return
+	end
+	local point = flight.anchor.WorldPosition
+	local offset = point - root.Position
+	local distance = offset.Magnitude
+	local arrive = if flight.giant then 7 else 9
+	if distance < arrive or flight.t > 3 then
+		if flight.giant then
+			services.CombatService:BotMelee(bot.model, root, offset)
+			-- Push off so the next pass is another fast strike.
+			root.AssemblyLinearVelocity = -offset.Unit * 30 + Vector3.new(0, 30, 0)
+		end
+		endFlight(bot)
+		bot.nextHook = clock() + rng:NextNumber(0.6, 1.6)
+		return
+	end
+	local unit = offset.Unit
+	local velocity = root.AssemblyLinearVelocity
+	velocity += unit * Rig.boostAcceleration * dt
+	flight.rope = math.max(Rig.minRopeLength, math.min(flight.rope, distance) - Rig.reelSpeed * dt)
+	if distance > flight.rope then
+		local outward = velocity:Dot(-unit)
+		if outward > 0 then
+			velocity += unit * outward -- the cable stops us swinging outward
+		end
+	end
+	if velocity.Magnitude > Rig.maxSpeed then
+		velocity = velocity.Unit * Rig.maxSpeed
+	end
+	root.AssemblyLinearVelocity = velocity
+	face(bot, root.Position + velocity)
+end
+
 local function think(bot: Bot, dt: number)
 	local humanoid = bot.humanoid :: Humanoid
 	local root = bot.root :: BasePart
@@ -503,7 +761,7 @@ local function think(bot: Bot, dt: number)
 	end
 	bot.lastHealth = humanoid.Health
 
-	-- Objective goal: refresh when there is none, the point fell, or we arrived and lingered.
+	-- Objective goal: refresh when there is none or the point fell.
 	local active = services.MatchService:ActiveObjectives()
 	local goalStillActive = false
 	for _, o in active do
@@ -511,11 +769,11 @@ local function think(bot: Bot, dt: number)
 			goalStillActive = true
 		end
 	end
-	if not bot.goal or not goalStillActive or rng:NextNumber() < 0.004 then
+	if not bot.goal or not goalStillActive then
 		chooseGoal(bot)
 		bot.waypoints = {}
 		if bot.goal then
-			computePath(bot, bot.goal)
+			computePath(bot, bot.flank or bot.goal)
 		end
 	end
 
@@ -526,6 +784,12 @@ local function think(bot: Bot, dt: number)
 		bot.target = target
 		bot.targetSince = now
 	end
+	if target then
+		bot.lastThreat = target.root.Position
+		bot.threatAt = now
+	elseif bot.lastThreat and now - bot.threatAt > 20 then
+		bot.lastThreat = nil
+	end
 	bot.aimPart = nil
 	if not target then
 		local giant, core = services.GiantService:Nearest(root.Position, 150)
@@ -534,54 +798,129 @@ local function think(bot: Bot, dt: number)
 		end
 	end
 
-	-- Move: toward the goal, but circle-strafe a close enemy.
+	local flying = bot.flight ~= nil
 	local fighting = target ~= nil or bot.aimPart ~= nil
-	if target and (target.root.Position - root.Position).Magnitude < 30 then
-		if now >= bot.nextStrafe then
-			bot.strafe = if rng:NextNumber() < 0.5 then -1 else 1
-			bot.nextStrafe = now + rng:NextNumber(0.8, 1.8)
-		end
-		local toTarget = flat(target.root.Position - root.Position)
-		local side = toTarget.Unit:Cross(Vector3.yAxis) * bot.strafe
-		local closeIn = if bot.weaponId == "DrumTrenchGun" then toTarget.Unit * 0.6 else Vector3.zero
-		humanoid:MoveTo(root.Position + (side + closeIn) * 10)
-	else
-		moveAlongPath(bot)
-	end
-	humanoid.AutoRotate = not fighting
+	humanoid.AutoRotate = not fighting and not flying
+	local goal = bot.flank or bot.goal
+	local hurt = humanoid.Health < humanoid.MaxHealth * 0.45
 
-	-- Stuck? Hop and try another route.
-	local moved = flat(root.Position - bot.lastPosition).Magnitude
-	bot.lastPosition = root.Position
-	if humanoid.MoveDirection.Magnitude > 0.1 and moved < 0.4 * dt * RUN_SPEED then
-		bot.stuckTime += dt
-		if bot.stuckTime > 1.2 then
-			humanoid.Jump = true
-			bot.stuckTime = 0
-			bot.waypoints = {}
-			if bot.goal then
-				local angle = rng:NextNumber() * math.pi * 2
-				bot.goal += Vector3.new(math.cos(angle) * 8, 0, math.sin(angle) * 8)
-				computePath(bot, bot.goal)
+	if not flying then
+		-- Skyhook Rig: fly at a giant's core, flee when hurt, or travel toward a far goal.
+		if bot.rigUser and now >= bot.nextHook then
+			local hooked = false
+			if bot.aimPart and rng:NextNumber() < 0.5 then
+				hooked = tryGiantHook(bot, bot.aimPart)
+			elseif hurt and target then
+				hooked = tryTravelHook(bot, root.Position - target.root.Position)
+			elseif goal and flat(goal - root.Position).Magnitude > 45 then
+				hooked = tryTravelHook(bot, goal - root.Position)
+			end
+			bot.nextHook = now + (if hooked then rng:NextNumber(2.5, 4.5) else rng:NextNumber(1, 2))
+			flying = hooked
+		end
+	end
+
+	if not flying then
+		if target and hurt and now >= bot.retreatUntil and bot.lastThreat then
+			-- Badly hurt: fall back behind something for a few seconds to regenerate.
+			local cover = findCover(bot, root.Position, bot.lastThreat, 30)
+			if cover then
+				bot.retreatUntil = now + 4
+				bot.goal = cover
+				bot.goalObjective = bot.goalObjective
+				bot.flank = nil
+				bot.waypoints = {}
+				computePath(bot, cover)
 			end
 		end
-	else
-		bot.stuckTime = 0
-	end
+		local retreating = now < bot.retreatUntil
+		local distance = if target then (target.root.Position - root.Position).Magnitude else math.huge
+		if target and not retreating and distance < 75 then
+			-- Fight: strafe, keep to the gun's best range, hop now and then.
+			if now >= bot.nextStrafe then
+				bot.strafe = if rng:NextNumber() < 0.5 then -1 else 1
+				bot.nextStrafe = now + rng:NextNumber(0.6, 1.6)
+			end
+			local toTarget = flat(target.root.Position - root.Position)
+			local unit = if toTarget.Magnitude > 0.1 then toTarget.Unit else Vector3.xAxis
+			local side = unit:Cross(Vector3.yAxis) * bot.strafe
+			local best = BEST_RANGE[bot.weaponId] or 35
+			local radial = math.clamp((distance - best) / 15, -1, 1)
+			humanoid:MoveTo(root.Position + (side + unit * radial) * 10)
+			if now >= bot.nextJump then
+				bot.nextJump = now + rng:NextNumber(2, 5)
+				humanoid.Jump = true
+			end
+		else
+			-- Travel or hold: keep moving around inside the ring instead of standing still.
+			if goal and not bot.flank and flat(goal - root.Position).Magnitude < 5 then
+				if bot.holdUntil == 0 then
+					bot.holdUntil = now + rng:NextNumber(2, 5)
+				elseif now >= bot.holdUntil and not retreating then
+					local objective = nil
+					for _, o in active do
+						if o.id == bot.goalObjective then
+							objective = o
+						end
+					end
+					if objective then
+						local spot = pointInRing(objective.position)
+						if bot.lastThreat then
+							spot = findCover(
+								bot,
+								objective.position,
+								bot.lastThreat,
+								Match.Breakthrough.captureRadius * 0.8
+							) or spot
+						end
+						bot.goal = spot
+						bot.holdUntil = 0
+						bot.waypoints = {}
+					else
+						chooseGoal(bot)
+					end
+				end
+			end
+			moveAlongPath(bot)
+		end
+		humanoid.WalkSpeed = if fighting then RUN_SPEED - 3 else RUN_SPEED + 2
 
-	-- Locomotion animation.
-	local speed = flat(root.AssemblyLinearVelocity).Magnitude
-	if humanoid.FloorMaterial == Enum.Material.Air then
-		playMove(bot, "Fall")
-	elseif speed > 12 then
-		playMove(bot, "Run")
-	elseif speed > 1 then
-		playMove(bot, "Walk")
-	else
-		playMove(bot, "Idle")
-	end
+		-- Stuck? Hop and try another route.
+		local moved = flat(root.Position - bot.lastPosition).Magnitude
+		if humanoid.MoveDirection.Magnitude > 0.1 and moved < 0.4 * dt * RUN_SPEED then
+			bot.stuckTime += dt
+			if bot.stuckTime > 1.2 then
+				humanoid.Jump = true
+				bot.stuckTime = 0
+				bot.waypoints = {}
+				if bot.rigUser and goal then
+					bot.nextHook = 0 -- try climbing over it with the Rig
+				end
+				if bot.goal then
+					local angle = rng:NextNumber() * math.pi * 2
+					bot.goal += Vector3.new(math.cos(angle) * 8, 0, math.sin(angle) * 8)
+					computePath(bot, bot.goal)
+				end
+			end
+		else
+			bot.stuckTime = 0
+		end
 
-	-- Shoot.
+		-- Locomotion animation.
+		local speed = flat(root.AssemblyLinearVelocity).Magnitude
+		if humanoid.FloorMaterial == Enum.Material.Air then
+			playMove(bot, "Fall")
+		elseif speed > 12 then
+			playMove(bot, "Run")
+		elseif speed > 1 then
+			playMove(bot, "Walk")
+		else
+			playMove(bot, "Idle")
+		end
+	end
+	bot.lastPosition = root.Position
+
+	-- Shoot (also while flying).
 	if target then
 		local point = aimPoint(target)
 		local distance = (point - root.Position).Magnitude
@@ -594,7 +933,7 @@ local function think(bot: Bot, dt: number)
 				tryFire(bot, point, target.root.AssemblyLinearVelocity)
 			end
 		end
-	elseif bot.aimPart then
+	elseif bot.aimPart and not (bot.flight and bot.flight.giant) then
 		tryFire(bot, bot.aimPart.Position, Vector3.zero)
 	end
 end
@@ -602,7 +941,7 @@ end
 -- Faces fighting bots toward their target every frame, so they don't spin between thinks.
 local function faceTargets()
 	for _, bot in bots do
-		if bot.alive and bot.root then
+		if bot.alive and bot.root and not bot.flight then
 			local point = if bot.target and Soldiers.isAlive(bot.target)
 				then bot.target.root.Position
 				elseif bot.aimPart then bot.aimPart.Position
@@ -656,6 +995,15 @@ local function newBot(team: string, slot: number): Bot
 		strafe = 1,
 		nextStrafe = 0,
 		nextThink = 0,
+		rigUser = rng:NextNumber() < ((Tuning.rigChance :: any)[class] or 0),
+		flight = nil,
+		nextHook = 0,
+		holdUntil = 0,
+		flank = nil,
+		lastThreat = nil,
+		threatAt = 0,
+		retreatUntil = 0,
+		nextJump = 0,
 	}
 	bot.combatant = services.MatchService:CreateCombatant(name, team, class, nil, bot)
 	return bot
@@ -717,6 +1065,7 @@ function BotService:OnDown(combatant: Soldiers.Combatant)
 		if bot.combatant == combatant then
 			bot.alive = false
 			bot.target = nil
+			endFlight(bot)
 			bot.respawnAt = clock() + Match.respawnSeconds
 			for _, track in bot.tracks do
 				track:Stop(0.1)
@@ -746,9 +1095,18 @@ function BotService:Init(all: { [string]: any })
 end
 
 function BotService:Start()
-	RunService.Heartbeat:Connect(function()
+	RunService.Heartbeat:Connect(function(dt: number)
 		if #bots == 0 then
 			return
+		end
+		for _, bot in bots do
+			if bot.flight then
+				if bot.alive and bot.root and bot.humanoid and bot.humanoid.Health > 0 then
+					stepFlight(bot, dt)
+				else
+					endFlight(bot)
+				end
+			end
 		end
 		local now = clock()
 		local battle = services.MatchService:GetState() == "Battle"

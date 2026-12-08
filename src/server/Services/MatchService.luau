@@ -177,7 +177,7 @@ function MatchService:OnGiantHit(attacker: Combatant?, result: any)
 	end
 	if result.killed then
 		award(attacker, "BigTargetKill")
-		remotes.KillFeed:FireAllClients(attacker.name, attacker.team, "the Colossus", "", "")
+		remotes.KillFeed:FireAllClients(attacker.name, attacker.team, `a {result.name or "Colossus"}`, "", "")
 	end
 end
 
@@ -574,7 +574,7 @@ function MatchService:BeginBattle()
 	setState("Battle")
 	startPhase(1)
 	setClock(Tuning.startSeconds)
-	services.GiantService:SetWild(true, Match.WildColossus.firstAfterSeconds)
+	services.GiantService:SetWild(true, 0)
 	services.BotService:Reconcile()
 	local def = layout.phases[1]
 	remotes.MatchEvent:FireAllClients(

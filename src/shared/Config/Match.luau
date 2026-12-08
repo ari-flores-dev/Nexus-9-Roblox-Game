@@ -42,10 +42,21 @@ return table.freeze({
 		defendRadius = 40, -- a kill this close to an active objective earns ObjectiveDefend
 	}),
 
-	-- The wild Colossus is a neutral threat that both teams can farm for Battle Points.
+	-- Wild Colossi are neutral threats that both teams can farm for Battle Points. Each roster
+	-- line keeps `count` of that kind on the field: the first rises `firstAfter` seconds into
+	-- the battle, and each one that falls is replaced `respawn` seconds later. Small kinds come
+	-- in packs; the 50 m Warden is a late-match event that walks the whole map.
 	WildColossus = table.freeze({
-		firstAfterSeconds = 75,
-		respawnSeconds = 120,
+		roster = table.freeze({
+			table.freeze({ kind = "Gnasher", count = 3, firstAfter = 35, respawn = 40 }),
+			table.freeze({ kind = "Lurcher", count = 2, firstAfter = 50, respawn = 50 }),
+			table.freeze({ kind = "Stalker", count = 1, firstAfter = 75, respawn = 90 }),
+			table.freeze({ kind = "Brawler", count = 1, firstAfter = 110, respawn = 100 }),
+			table.freeze({ kind = "Colossus", count = 1, firstAfter = 150, respawn = 120 }),
+			table.freeze({ kind = "Ironback", count = 1, firstAfter = 200, respawn = 140 }),
+			table.freeze({ kind = "Behemoth", count = 1, firstAfter = 260, respawn = 160 }),
+			table.freeze({ kind = "Warden", count = 1, firstAfter = 360, respawn = 240, wholeMap = true }),
+		}),
 	}),
 
 	assistWindowSeconds = 10, -- damage this recent earns an Assist when someone else gets the kill
@@ -60,6 +71,8 @@ return table.freeze({
 		aimErrorDegrees = 2.6, -- plus more at long range
 		fireIntervalMultiplier = 1.5, -- bots fire a bit slower than players can
 		repathSeconds = 5,
+		-- Chance a bot of each class flies with the Skyhook Rig.
+		rigChance = table.freeze({ SkyhookRanger = 1, Fusilier = 0.65, FieldOfficer = 0.4, Grenadier = 0.3 }),
 		names = table.freeze({
 			BrassConcord = table.freeze({
 				"Pvt. Abernathy",

@@ -698,23 +698,46 @@ function CombatService:BotFire(
 	return code
 end
 
--- A bot's sabre strike on whatever is right in front of it.
+-- A bot's sabre strike on whatever is right in front of it. Faster bots hit giants harder,
+-- the same as players.
 function CombatService:BotMelee(character: Model, root: BasePart, look: Vector3): string?
-	local params = excludeParams(character)
-	local cast = workspace:Spherecast(root.Position, Blade.radius, look.Unit * Blade.range, params)
-	if cast and cast.Instance:IsA("BasePart") then
-		local code = applyHit(
-			character,
-			cast.Instance,
-			"Blade",
-			Blade.soldierDamage,
-			Blade.colossusDamage,
-			1,
-			"RigSabres"
-		)
-		return code
+	if look.Magnitude < 0.1 then
+		return nil
 	end
-	return nil
+	local params = excludeParams(character)
+	local unit = look.Unit
+	local hitPart: BasePart? = nil
+	local cast = workspace:Spherecast(root.Position, Blade.radius, unit * Blade.range, params)
+	if cast and cast.Instance:IsA("BasePart") then
+		hitPart = cast.Instance
+	else
+		-- Already pressed against the target: check what is right here, preferring a Boiler Core.
+		local overlap = OverlapParams.new()
+		overlap.FilterType = Enum.RaycastFilterType.Exclude
+		overlap.FilterDescendantsInstances = params.FilterDescendantsInstances
+		for _, part in workspace:GetPartBoundsInRadius(root.Position + unit * 4, 6, overlap) do
+			if part:GetAttribute("Region") == "Core" then
+				hitPart = part
+				break
+			elseif not hitPart and (giants:FromPart(part) or humanoidOf(part)) then
+				hitPart = part
+			end
+		end
+	end
+	if not hitPart then
+		return nil
+	end
+	local multiplier = CombatMath.bladeMultiplier(root.AssemblyLinearVelocity.Magnitude)
+	local code = applyHit(
+		character,
+		hitPart,
+		"Blade",
+		Blade.soldierDamage,
+		Blade.colossusDamage * multiplier,
+		1,
+		"RigSabres"
+	)
+	return code
 end
 
 function CombatService:Init(services: { [string]: any })

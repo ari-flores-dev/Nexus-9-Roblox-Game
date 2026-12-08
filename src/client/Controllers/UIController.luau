@@ -70,6 +70,7 @@ local hookLamps: { [string]: TextLabel } = {}
 local giantPanel: Frame
 local giantBar: Bar
 local giantInfo: TextLabel
+local giantTitle: TextLabel
 local help: Frame
 local status: Frame
 local ammoPanel: Frame
@@ -327,7 +328,7 @@ local function build()
 		BackgroundTransparency = 1,
 		Visible = false,
 	})
-	label({
+	giantTitle = label({
 		Parent = giantPanel,
 		Size = UDim2.new(1, 0, 0, 24),
 		Font = TITLE_FONT,
@@ -441,8 +442,8 @@ function UIController.ShowHit(self: Self, kind: string, amount: number)
 		text = "DOWN"
 	elseif core == "GiantDown" then
 		color = Palette.Glow
-		text = "COLOSSUS DOWN"
-		self:Notice("The Colossus falls!")
+		text = "GIANT DOWN"
+		self:Notice("The giant falls!")
 	elseif string.sub(core, 1, 10) == "CoreShift:" then
 		color = Palette.Glow
 		local spot = CORE_SPOT_NAMES[string.sub(core, 11)] or "somewhere new"
@@ -528,10 +529,13 @@ local function update(dt: number)
 		local health = (giant:GetAttribute("Health") :: number?) or 0
 		local maxHealth = (giant:GetAttribute("MaxHealth") :: number?) or 1
 		setBar(giantBar, health / maxHealth, "")
+		local kindName = (giant:GetAttribute("DisplayName") :: string?) or "Colossus"
+		local meters = (giant:GetAttribute("HeightMeters") :: number?) or 0
+		giantTitle.Text = `{string.upper(kindName)}  ·  {meters} M`
 		local spot = CORE_SPOT_NAMES[(giant:GetAttribute("CoreSpot") :: string?) or ""] or "?"
 		local crippled = (giant:GetAttribute("Crippled") :: string?) or ""
 		local info = if health <= 0
-			then "Down. Another will rise from the Aether Well."
+			then "Down. More will rise from the Aether Well."
 			else `Boiler Core: {spot}`
 		if crippled ~= "" and health > 0 then
 			info ..= `   ·   Crippled: {crippled}`

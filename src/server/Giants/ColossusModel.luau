@@ -24,8 +24,16 @@ export type Rig = {
 	vents: { ParticleEmitter },
 }
 
--- Distance from the ground to the center of the Hips part.
+-- Distance from the ground to the center of the Hips part, at scale 1.
 ColossusModel.HIP_HEIGHT = 15.7
+-- Standing height of the model at scale 1, in studs. Every Colossus kind is this model scaled.
+ColossusModel.HEIGHT = 31
+
+export type Look = {
+	scale: number, -- 1 = the 31-stud base model
+	hide: Color3?, -- skin color
+	outline: boolean?, -- dark ink outline (Roblox draws at most 31 at once)
+}
 
 -- Where the Boiler Core can sit, in Torso space (the Torso is 10 x 10 x 6; +Z is its back).
 ColossusModel.CORE_SPOTS = table.freeze({
@@ -39,7 +47,7 @@ ColossusModel.CORE_SPOTS = table.freeze({
 local M = Enum.Material
 local LIMBS = { "LeftArm", "RightArm", "LeftLeg", "RightLeg" }
 
-function ColossusModel.build(cframe: CFrame, parent: Instance, coreSpot: string): Rig
+function ColossusModel.build(cframe: CFrame, parent: Instance, coreSpot: string, look: Look?): Rig
 	local model = Build.model("Colossus")
 	local root = Build.part(model, Vector3.new(8, 3, 5), cframe, Palette.Hide, M.Slate, { Name = "Hips" })
 	root:SetAttribute("Region", "Body")
@@ -270,9 +278,27 @@ function ColossusModel.build(cframe: CFrame, parent: Instance, coreSpot: string)
 		end
 	end
 
-	Build.outline(model, 0.85)
 	model.PrimaryPart = root
+	if look and look.hide then
+		for _, part in model:GetDescendants() do
+			if part:IsA("BasePart") and part.Color == Palette.Hide then
+				part.Color = look.hide
+			end
+		end
+	end
+	if not look or look.outline ~= false then
+		Build.outline(model, 0.85)
+	end
 	model.Parent = parent
+	-- Scale the whole rig around the hips: parts, joints, the core weld, lights and effects.
+	-- Done in the same server frame as parenting, so nobody sees the base size.
+	local scale = if look then look.scale else 1
+	if math.abs(scale - 1) > 1e-3 then
+		model:ScaleTo(scale)
+		for name, motor in joints do
+			baseC0[name] = motor.C0
+		end
+	end
 
 	return {
 		model = model,

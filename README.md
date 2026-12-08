@@ -32,7 +32,15 @@ place looks empty in edit mode. Press **Play** (F5) in Studio to see them.
 4. Kills, assists, objectives, healing and Colossus hits earn Battle Points (bottom right).
    Score streaks to spend them on come in the next increment.
 5. When you go down, the deploy screen comes back: change class if you like and deploy again
-   after the respawn timer. A wild Colossus rises from the Aether Well about a minute in.
+   after the respawn timer.
+6. Wild Colossi rise from the Aether Well as the battle goes on, from packs of 3 m Gnashers
+   (35 s in) up to the 20 m Behemoth (about 4 min), and finally the 50 m Warden, which wades in
+   from the east around 6 minutes and walks the whole map. Every kind is the same humanoid giant
+   scaled to its height at 3 studs per meter; their stats are in `Combat.ColossusKinds` and the
+   schedule in `Match.WildColossus.roster`.
+7. Bots keep moving: they reposition inside the rings, prefer spots with cover, strafe and hop
+   in fights, fall back when hurt, and some attackers flank. Many fly with the Skyhook Rig
+   (every Skyhook Ranger, most Fusiliers) and hook onto giants to slash their Boiler Cores.
 
 | Class | Primary | Passive |
 | --- | --- | --- |

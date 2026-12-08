@@ -1,7 +1,6 @@
---!strict
--- GiantService: runs the wild Colossus in the freight lot and applies hits to it. During a
--- match, MatchService decides when one rises from the Aether Well (SetWild); after it falls,
--- another rises once the respawn delay has passed. Player Vessels come in a later increment.
+-- GiantService: runs the wild Colossi and applies hits to them. During a battle MatchService
+-- turns them on (SetWild); the roster in Config/Match decides which kinds rise from the Aether
+-- Well, how many, when, and how soon a fallen one is replaced. Player Vessels come later.
 local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -12,31 +11,65 @@ local Colossus = require(script.Parent.Parent.Giants.Colossus)
 
 local GiantService = {}
 
+-- One roster place: a kind that should be on the field, and when it may next rise.
+type Slot = { kind: string, wholeMap: boolean, giant: Colossus.Colossus?, nextAt: number }
+
 local giants: { Colossus.Colossus } = {}
+local slots: { Slot } = {}
 local world: any
 local wildEnabled = false
-local nextWildAt: number? = nil -- os.clock() time when the next wild Colossus rises
+local rng = Random.new()
 
-local function spawnColossus()
+-- The 50 m Warden walks the whole map; everything else stays around the freight lot.
+local WHOLE_MAP_MIN = Vector3.new(-260, 0.4, -330)
+local WHOLE_MAP_MAX = Vector3.new(260, 0.4, 320)
+
+local function spawnColossus(slot: Slot)
 	local arena = world.arena
-	table.insert(giants, Colossus.new(arena.giantSpawn, workspace, arena.roamMin, arena.roamMax))
+	local spawn: CFrame
+	local roamMin, roamMax = arena.roamMin, arena.roamMax
+	if slot.wholeMap then
+		-- Wades in from beyond the east sheds.
+		spawn = CFrame.new(330, 0.4, -120) * CFrame.Angles(0, math.pi / 2, 0)
+		roamMin, roamMax = WHOLE_MAP_MIN, WHOLE_MAP_MAX
+	else
+		-- Climbs out of the Aether Well, a little off center so packs don't stack.
+		local angle = rng:NextNumber() * math.pi * 2
+		local offset = Vector3.new(math.cos(angle), 0, math.sin(angle)) * rng:NextNumber(0, 10)
+		spawn = arena.giantSpawn + offset
+	end
+	local giant = Colossus.new(slot.kind, spawn, workspace, roamMin, roamMax)
+	slot.giant = giant
+	table.insert(giants, giant)
 end
 
 function GiantService:Init(services: { [string]: any })
 	world = services.WorldService
 end
 
--- Turns wild Colossi on (the first rises after `delaySeconds`) or off (removes them all).
+-- Turns wild Colossi on (each roster line starts after its firstAfter, plus `delaySeconds`)
+-- or off (removes them all).
 function GiantService:SetWild(on: boolean, delaySeconds: number?)
 	wildEnabled = on
-	if on then
-		nextWildAt = os.clock() + (delaySeconds or 0)
-	else
-		nextWildAt = nil
-		for _, giant in giants do
-			Colossus.destroy(giant)
+	for _, giant in giants do
+		Colossus.destroy(giant)
+	end
+	table.clear(giants)
+	table.clear(slots)
+	if not on then
+		return
+	end
+	local now = os.clock()
+	for _, line in Match.WildColossus.roster do
+		for i = 1, line.count do
+			table.insert(slots, {
+				kind = line.kind,
+				wholeMap = line.wholeMap == true,
+				giant = nil,
+				-- Packs trickle in a few seconds apart.
+				nextAt = now + (delaySeconds or 0) + line.firstAfter + (i - 1) * 6,
+			})
 		end
-		table.clear(giants)
 	end
 end
 
@@ -49,16 +82,27 @@ function GiantService:Start()
 			if giant.dead and giant.deadTime >= Combat.Colossus.respawnSeconds then
 				Colossus.destroy(giant)
 				table.remove(giants, i)
-				if wildEnabled then
-					local wait =
-						math.max(0, Match.WildColossus.respawnSeconds - Combat.Colossus.respawnSeconds)
-					nextWildAt = os.clock() + wait
-				end
 			end
 		end
-		if wildEnabled and nextWildAt and os.clock() >= nextWildAt and #giants == 0 then
-			nextWildAt = nil
-			spawnColossus()
+		if not wildEnabled then
+			return
+		end
+		local now = os.clock()
+		for _, slot in slots do
+			local giant = slot.giant
+			if giant and giant.dead then
+				-- It fell: schedule the replacement.
+				slot.giant = nil
+				local line
+				for _, entry in Match.WildColossus.roster do
+					if entry.kind == slot.kind then
+						line = entry
+					end
+				end
+				slot.nextAt = now + (if line then line.respawn else 120)
+			elseif not giant and now >= slot.nextAt then
+				spawnColossus(slot)
+			end
 		end
 	end)
 end
