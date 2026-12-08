@@ -264,18 +264,30 @@ function RigController._hookedWall(self: Self, params: RaycastParams): RaycastRe
 		return nil
 	end
 	local root = body.root
+	-- Look toward each hook, where the camera faces, where you steer and where you are moving.
+	local directions: { Vector3 } = {
+		workspace.CurrentCamera.CFrame.LookVector,
+		body.humanoid.MoveDirection,
+		root.AssemblyLinearVelocity,
+	}
+	for _, hook in self.hooks do
+		table.insert(directions, 1, hook.anchor.WorldPosition - root.Position)
+	end
 	for _, hook in self.hooks do
 		local part = hook.anchor.Parent
-		local toward = hook.anchor.WorldPosition - root.Position
-		local flat = Vector3.new(toward.X, 0, toward.Z)
-		if part and flat.Magnitude > 0.05 then
-			local hit = workspace:Raycast(root.Position, flat.Unit * Rig.climbReach, params)
-			if
-				hit
-				and math.abs(hit.Normal.Y) < 0.6
-				and (hit.Instance == part or hit.Instance.Parent == part.Parent)
-			then
-				return hit
+		if part then
+			for _, direction in directions do
+				local flat = Vector3.new(direction.X, 0, direction.Z)
+				if flat.Magnitude > 0.05 then
+					local hit = workspace:Raycast(root.Position, flat.Unit * Rig.climbReach, params)
+					if
+						hit
+						and math.abs(hit.Normal.Y) < 0.6
+						and (hit.Instance == part or hit.Instance.Parent == part.Parent)
+					then
+						return hit
+					end
+				end
 			end
 		end
 	end
@@ -337,6 +349,9 @@ function RigController._climb(
 	local move = body.humanoid.MoveDirection
 	local up = move:Dot(facing)
 	local strafe = move:Dot(right)
+	if self.boostHeld then
+		up = 1 -- holding Space (reel in) on a wall climbs straight up
+	end
 	if self.steam <= 0 then
 		up = math.min(up, -0.25) -- out of Steam: you slide down
 	elseif math.abs(up) > 0.1 or math.abs(strafe) > 0.1 then
@@ -370,7 +385,9 @@ function RigController._climb(
 	root.AssemblyLinearVelocity = Vector3.yAxis * (up * Rig.climbSpeed)
 		+ right * (strafe * Rig.climbStrafeSpeed)
 		+ facing * hold
+	-- Stand upright facing the wall, set directly so nothing can tip or spin the body.
 	root.AssemblyAngularVelocity = Vector3.zero
+	root.CFrame = CFrame.lookAt(root.Position, root.Position + facing)
 	body.align.CFrame = CFrame.lookAt(Vector3.zero, facing)
 	return Vector3.new(0, workspace.Gravity * root.AssemblyMass, 0) -- cancels gravity
 end
@@ -415,7 +432,7 @@ function RigController._step(self: Self, dt: number)
 	local force = Vector3.zero
 
 	local wallNormal: Vector3?, wallDistance: number? = nil, nil
-	if hooked and not self.boostHeld then
+	if hooked then
 		wallNormal, wallDistance = self:_climbWall(params, dt)
 	else
 		self.climbNormal = nil
@@ -503,6 +520,14 @@ function RigController._step(self: Self, dt: number)
 
 	if self.flying and not self.climbing then
 		body.align.CFrame = controllers.CameraController:GetYawCFrame()
+		-- Only turning around the vertical axis is allowed, and not too fast, so scraping a
+		-- wall or ledge can never send the body tumbling.
+		local spin = root.AssemblyAngularVelocity
+		root.AssemblyAngularVelocity = Vector3.new(0, math.clamp(spin.Y, -12, 12), 0)
+		local heading = flatUnit(root.CFrame.LookVector)
+		if heading and root.CFrame.UpVector.Y < 0.98 then
+			root.CFrame = CFrame.lookAt(root.Position, root.Position + heading)
+		end
 	end
 
 	self.inRange.Left = self:_findTarget("Left") ~= nil

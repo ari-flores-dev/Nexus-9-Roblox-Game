@@ -36,7 +36,7 @@ local CONTROLS = {
 	"Shift  sprint    C / Ctrl  crouch",
 	"C while sprinting  slide (hold to dive)",
 	"Space at a ledge  mantle (up to 14 studs)",
-	"Hooked to a wall: W climbs, S drops, A/D shimmy",
+	"Hooked to a wall: W or Space climbs, S drops, A/D shimmy",
 	"Q / E  left / right Skyhook",
 	"Space (hold)  reel in and boost",
 	"In the air: WASD steers with the camera",

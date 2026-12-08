@@ -26,7 +26,7 @@ in edit mode. Press **Play** (F5) in Studio to see them.
 | Sprint / crouch | Shift / C or Ctrl |
 | Slide / dive | C while sprinting (hold it to dive) |
 | Mantle | Space at a ledge up to 14 studs high, or hold Space while jumping at one |
-| Wall climb | While a hook is attached to the wall in front of you: W climbs, S drops, A / D shimmy; you mantle at the top |
+| Wall climb | While a hook is attached to the wall in front of you: W or Space climbs, S drops, A / D shimmy; you mantle at the top |
 | Skyhook left / right | Q / E (hold to stay hooked, release to let go) |
 | Reel in and boost | Space (hold) while hooked or in the air |
 | Air control | WASD steers along the camera: look up or down to climb or drop |
