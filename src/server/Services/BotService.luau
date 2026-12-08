@@ -746,7 +746,7 @@ function BotService:Init(all: { [string]: any })
 end
 
 function BotService:Start()
-	RunService.Heartbeat:Connect(function(dt: number)
+	RunService.Heartbeat:Connect(function()
 		if #bots == 0 then
 			return
 		end
