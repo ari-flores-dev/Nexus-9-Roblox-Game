@@ -7,7 +7,9 @@
         "$path": "src/shared"
       },
       "Packages": {
-        "$path": "Packages",
+        "$path": {
+          "optional": "Packages"
+        },
         "$ignoreUnknownInstances": true
       }
     },
@@ -31,6 +33,16 @@
     "Workspace": {
       "$properties": {
         "FilteringEnabled": true
+      }
+    },
+    "Lighting": {
+      "$properties": {
+        "Technology": "Future"
+      }
+    },
+    "ServerStorage": {
+      "NexusAnimations": {
+        "$path": "assets/animations"
       }
     }
   }

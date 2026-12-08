@@ -1,5 +1,5 @@
 --!strict
--- Client-only visual effects: bullet tracers, muzzle flashes and the Rivet Lance thrust.
+-- Client-only visual effects: bullet tracers, muzzle flashes and sabre slashes.
 local Debris = game:GetService("Debris")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
@@ -65,19 +65,22 @@ function Effects.impact(at: Vector3, color: Color3)
 	fade(spark, 0.2, { Size = Vector3.one * 2 })
 end
 
--- A brass spike that shoots forward from the soldier and fades.
-function Effects.lance(root: BasePart, look: Vector3)
-	local start = root.Position + look * 1.5
-	local spike = effectPart(
-		Vector3.new(0.35, 0.35, 2),
-		CFrame.lookAt(start, start + look) * CFrame.new(0, 0, -1),
-		Palette.Brass
-	)
-	spike.Material = Enum.Material.Metal
-	fade(spike, 0.15, {
-		Size = Vector3.new(0.35, 0.35, 9),
-		CFrame = CFrame.lookAt(start, start + look) * CFrame.new(0, 0, -4.5),
-	})
+-- A bright crescent that sweeps in front of the soldier: one sabre slash.
+function Effects.slash(root: BasePart, look: Vector3, flip: boolean)
+	local center = root.Position + look * 4.5
+	local frame = CFrame.lookAt(center, center + look) * CFrame.Angles(0, 0, if flip then -0.5 else 0.5)
+	for i = -3, 3 do
+		local angle = i * 0.22
+		local piece = effectPart(
+			Vector3.new(1.2, 0.12, 0.5),
+			frame * CFrame.Angles(0, angle, 0) * CFrame.new(0, 0, 3.2),
+			Color3.fromRGB(225, 240, 255)
+		)
+		piece.Transparency = 0.15 + math.abs(i) * 0.1
+		task.delay((i + 3) * 0.012, function()
+			fade(piece, 0.12)
+		end)
+	end
 end
 
 return Effects

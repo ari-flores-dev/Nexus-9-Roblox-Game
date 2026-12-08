@@ -29,12 +29,19 @@ local CORE_SPOT_NAMES: { [string]: string } = {
 }
 
 local CONTROLS = {
-	"WASD  move    Mouse  look",
+	"WASD  move (any direction)    Mouse  look",
 	"Left click  fire    Right click  aim",
+	"1 Pistol  2 Carbine  3 Blast Pikes  4 Sabres",
+	"Mouse wheel  switch    F  sabre slash",
+	"Shift  sprint    C / Ctrl  crouch",
+	"C while sprinting  slide (hold to dive)",
+	"Space at a ledge  mantle (up to 14 studs)",
+	"Hooked to a wall: W or Space climbs, S drops, A/D shimmy",
 	"Q / E  left / right Skyhook",
 	"Space (hold)  reel in and boost",
-	"F  Rivet Lance    R  reload",
-	"Middle mouse  swap shoulder",
+	"In the air: WASD steers with the camera",
+	"   Shift  steam dash    C  dive down",
+	"R  reload    Middle mouse  swap shoulder",
 	"Left Alt  free the cursor    H  hide this",
 }
 
@@ -52,6 +59,8 @@ local hitMarker: Frame
 local hitText: TextLabel
 local notice: TextLabel
 local ammoText: TextLabel
+local weaponName: TextLabel
+local slotBoxes: { TextLabel } = {}
 local reloadText: TextLabel
 local healthBar: Bar
 local steamBar: Bar
@@ -266,16 +275,33 @@ local function build()
 		TextXAlignment = Enum.TextXAlignment.Right,
 		Text = "",
 	})
-	label({
+	weaponName = label({
 		Parent = ammoPanel,
 		Position = UDim2.fromOffset(0, 48),
 		Size = UDim2.new(1, 0, 0, 24),
 		Font = TITLE_FONT,
 		TextSize = 20,
 		TextXAlignment = Enum.TextXAlignment.Right,
-		Text = string.upper(Combat.Weapons.LeverCarbine.displayName),
+		Text = "",
 		TextColor3 = Palette.Brass,
 	})
+	for i, id in Combat.Loadout do
+		local box = label({
+			Parent = ammoPanel,
+			AnchorPoint = Vector2.new(1, 0),
+			Position = UDim2.new(1, -(#Combat.Loadout - i) * 34, 0, -34),
+			Size = UDim2.fromOffset(30, 28),
+			BackgroundTransparency = 0.2,
+			BackgroundColor3 = INK,
+			Text = tostring(i),
+			Font = NUMBER_FONT,
+			TextSize = 15,
+		})
+		box.Name = id
+		corner(4).Parent = box
+		stroke(Palette.DarkBrass, 2).Parent = box
+		slotBoxes[i] = box
+	end
 	reloadText = label({
 		Parent = gui,
 		AnchorPoint = Vector2.new(0.5, 0),
@@ -356,9 +382,19 @@ function UIController.Notice(_self: Self, text: string)
 	end)
 end
 
-function UIController.SetAmmo(_self: Self, ammo: number, magazine: number)
-	ammoText.Text = `{ammo} / {magazine}`
-	ammoText.TextColor3 = if ammo <= 3 then Palette.Health else Palette.Parchment
+function UIController.SetAmmo(_self: Self, text: string, low: boolean)
+	ammoText.Text = text
+	ammoText.TextColor3 = if low then Palette.Health else Palette.Parchment
+end
+
+-- Highlights the slot of the weapon in hand and shows its name.
+function UIController.SetWeapon(_self: Self, slot: number, name: string)
+	weaponName.Text = string.upper(name)
+	for i, box in slotBoxes do
+		local active = i == slot
+		box.BackgroundColor3 = if active then Palette.DarkBrass else INK
+		box.TextColor3 = if active then Palette.Parchment else Palette.Stone
+	end
 end
 
 function UIController.SetReloading(_self: Self, on: boolean)
@@ -369,15 +405,20 @@ function UIController.KickCrosshair(_self: Self)
 	crosshairKick = math.min(crosshairKick + 6, 18)
 end
 
--- Shows a hit marker. `kind` comes from CombatService, for example "Core", "LanceCore",
+-- Shows a hit marker. `kind` comes from CombatService, for example "Core", "BladeCore",
 -- "Kill", "CoreShift:Chest" or "Crippled:LeftLeg".
 function UIController.ShowHit(self: Self, kind: string, amount: number)
 	hitToken += 1
 	local token = hitToken
 	local color = Palette.Parchment
 	local text = `{amount}`
-	local lance = string.sub(kind, 1, 5) == "Lance"
-	local core = string.sub(kind, 1, 5) == "Lance" and string.sub(kind, 6) or kind
+	local prefix = ""
+	local core = kind
+	for _, p in { "Blade", "Blast" } do
+		if string.sub(kind, 1, #p) == p then
+			prefix, core = p, string.sub(kind, #p + 1)
+		end
+	end
 	if core == "Core" then
 		color = Palette.Glow
 		text = `BOILER CORE  {amount}`
@@ -399,8 +440,10 @@ function UIController.ShowHit(self: Self, kind: string, amount: number)
 	elseif string.sub(core, 1, 9) == "Crippled:" then
 		self:Notice("Limb crippled! The Colossus slows down")
 	end
-	if lance then
-		text = `LANCE  {text}`
+	if prefix == "Blade" then
+		text = `SABRE  {text}`
+	elseif prefix == "Blast" then
+		text = `PIKE  {text}`
 	end
 	for _, child in hitMarker:GetChildren() do
 		if child:IsA("Frame") then
@@ -487,8 +530,7 @@ function UIController.Init(_self: Self, all: { [string]: any })
 	build()
 end
 
-function UIController.Start(self: Self)
-	self:SetAmmo(Combat.Weapons.LeverCarbine.magazine, Combat.Weapons.LeverCarbine.magazine)
+function UIController.Start(_self: Self)
 	ContextActionService:BindAction("ToggleHelp", function(_, state)
 		if state == Enum.UserInputState.Begin then
 			help.Visible = not help.Visible

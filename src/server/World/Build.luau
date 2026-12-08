@@ -100,6 +100,20 @@ function Build.cosmetic(part: BasePart)
 	part.CastShadow = false
 end
 
+-- A dark ink outline around a whole model, for the anime-stylized look. Roblox draws at most
+-- 31 Highlights at once, so use it on characters and giants, not on map pieces.
+function Build.outline(model: Instance, thickness: number?): Highlight
+	local highlight = Instance.new("Highlight")
+	highlight.Name = "InkOutline"
+	highlight.FillTransparency = 1
+	highlight.OutlineColor = Color3.fromRGB(26, 20, 30)
+	highlight.OutlineTransparency = 1 - math.clamp(thickness or 0.7, 0, 1)
+	highlight.DepthMode = Enum.HighlightDepthMode.Occluded
+	highlight.Adornee = model
+	highlight.Parent = model
+	return highlight
+end
+
 function Build.light(parent: Instance, color: Color3, range: number, brightness: number): PointLight
 	local light = Instance.new("PointLight")
 	light.Color = color

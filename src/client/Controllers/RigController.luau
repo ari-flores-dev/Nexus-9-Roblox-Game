@@ -51,6 +51,10 @@ local RigController = {
 	body = nil :: Body?,
 	others = {} :: { [string]: Beam }, -- other players' cables
 	nearCrate = false,
+	lastDash = 0,
+	climbing = false,
+	climbNormal = nil :: Vector3?, -- the wall you are on, kept steady while you climb
+	climbLost = 0, -- seconds the wall has been out of reach (short gaps are forgiven)
 }
 
 type Self = typeof(RigController)
@@ -202,6 +206,197 @@ function RigController.Fire(self: Self, side: Side)
 	hookRequest:FireServer(side, part, part.CFrame:PointToObjectSpace(hit.Position))
 end
 
+-- The move keys turned into a 3D direction: W follows the camera, so looking up or down
+-- while pressing W steers up or down. A and D steer sideways.
+function RigController._wishDirection(self: Self): Vector3
+	local body = self.body
+	if not body then
+		return Vector3.zero
+	end
+	local move = body.humanoid.MoveDirection
+	if move.Magnitude < 0.05 then
+		return Vector3.zero
+	end
+	local cf = workspace.CurrentCamera.CFrame
+	local flatLook = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
+	if flatLook.Magnitude < 0.01 then
+		flatLook = -Vector3.new(cf.UpVector.X, 0, cf.UpVector.Z)
+	end
+	flatLook = flatLook.Unit
+	local right = flatLook:Cross(Vector3.yAxis)
+	local wish = cf.LookVector * move:Dot(flatLook) + right * move:Dot(right)
+	return if wish.Magnitude > 0.01 then wish.Unit else Vector3.zero
+end
+
+-- Shift in the air: a quick steam burst toward where you are steering.
+function RigController.AirDash(self: Self): boolean
+	local body = self.body
+	if not body or body.humanoid.Health <= 0 then
+		return false
+	end
+	local airborne = self.flying or body.humanoid.FloorMaterial == Enum.Material.Air
+	local now = os.clock()
+	if not airborne or now - self.lastDash < Rig.airDashCooldown then
+		return false
+	end
+	if self.steam < Rig.airDashCost then
+		controllers.UIController:Notice("Out of Steam")
+		return false
+	end
+	self.lastDash = now
+	self.steam -= Rig.airDashCost
+	local wish = self:_wishDirection()
+	local direction = if wish.Magnitude > 0.1 then wish else workspace.CurrentCamera.CFrame.LookVector
+	self:_setFlying(true)
+	body.root.AssemblyLinearVelocity += direction * Rig.airDashSpeed
+	if body.steam then
+		body.steam:Emit(30)
+	end
+	controllers.AnimationController:Play("AirDash", 0.05)
+	return true
+end
+
+-- The wall right in front of you, if one of your hooks is attached to it. Wall climbing only
+-- works on a surface you are hooked to.
+function RigController._hookedWall(self: Self, params: RaycastParams): RaycastResult?
+	local body = self.body
+	if not body then
+		return nil
+	end
+	local root = body.root
+	-- Look toward each hook, where the camera faces, where you steer and where you are moving.
+	local directions: { Vector3 } = {
+		workspace.CurrentCamera.CFrame.LookVector,
+		body.humanoid.MoveDirection,
+		root.AssemblyLinearVelocity,
+	}
+	for _, hook in self.hooks do
+		table.insert(directions, 1, hook.anchor.WorldPosition - root.Position)
+	end
+	for _, hook in self.hooks do
+		local part = hook.anchor.Parent
+		if part then
+			for _, direction in directions do
+				local flat = Vector3.new(direction.X, 0, direction.Z)
+				if flat.Magnitude > 0.05 then
+					local hit = workspace:Raycast(root.Position, flat.Unit * Rig.climbReach, params)
+					if
+						hit
+						and math.abs(hit.Normal.Y) < 0.6
+						and (hit.Instance == part or hit.Instance.Parent == part.Parent)
+					then
+						return hit
+					end
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local function flatUnit(v: Vector3): Vector3?
+	local f = Vector3.new(v.X, 0, v.Z)
+	return if f.Magnitude > 1e-3 then f.Unit else nil
+end
+
+-- Finds the wall to climb this frame. Once you are on a wall its direction is locked, so the
+-- body never flips between faces at corners or seams. Returns the wall's outward direction and
+-- how far away it is (nil during a short gap, such as a window or a gap between parts).
+function RigController._climbWall(self: Self, params: RaycastParams, dt: number): (Vector3?, number?)
+	local body = self.body :: Body
+	local root = body.root
+	local current = self.climbNormal
+	if current then
+		local hit = workspace:Raycast(root.Position, -current * (Rig.climbReach + 1.5), params)
+		local normal = if hit and math.abs(hit.Normal.Y) < 0.6 then flatUnit(hit.Normal) else nil
+		if hit and normal and normal:Dot(current) > 0.7 then
+			-- Follow gentle curves, never sharp corners.
+			self.climbNormal = current:Lerp(normal, math.min(1, dt * 6)).Unit
+			self.climbLost = 0
+			return self.climbNormal, (hit.Position - root.Position):Dot(-current)
+		end
+		self.climbLost += dt
+		if self.climbLost < 0.2 then
+			return current, nil
+		end
+		self.climbNormal = nil
+		return nil, nil
+	end
+	local hit = self:_hookedWall(params)
+	local normal = if hit then flatUnit(hit.Normal) else nil
+	if hit and normal then
+		self.climbNormal = normal
+		self.climbLost = 0
+		return normal, (hit.Position - root.Position):Dot(-normal)
+	end
+	return nil, nil
+end
+
+-- Climbs the wall: push toward it (W when facing it) to go up, away to go down, sideways to
+-- shimmy. With no input you cling. At the top you mantle onto the ledge. Returns the force
+-- to apply this frame.
+function RigController._climb(
+	self: Self,
+	normal: Vector3,
+	distance: number?,
+	params: RaycastParams,
+	dt: number
+): Vector3
+	local body = self.body :: Body
+	local root = body.root
+	local facing = -normal
+	local right = facing:Cross(Vector3.yAxis)
+	local move = body.humanoid.MoveDirection
+	local up = move:Dot(facing)
+	local strafe = move:Dot(right)
+	if self.boostHeld then
+		up = 1 -- holding Space (reel in) on a wall climbs straight up
+	end
+	if self.steam <= 0 then
+		up = math.min(up, -0.25) -- out of Steam: you slide down
+	elseif math.abs(up) > 0.1 or math.abs(strafe) > 0.1 then
+		self.steam = math.max(0, self.steam - Rig.climbSteamPerSecond * dt)
+	end
+
+	-- Reached the top: nothing in front of your head any more.
+	if up > 0.3 then
+		local head =
+			workspace:Raycast(root.Position + Vector3.new(0, 2.6, 0), facing * (Rig.climbReach + 1), params)
+		if not head then
+			self:DetachAll(true)
+			self.climbNormal = nil
+			self.climbing = false
+			self:_setFlying(false)
+			if not controllers.MovementController:TryMantle(facing) then
+				root.AssemblyLinearVelocity = Vector3.new(0, 32, 0) + facing * 12
+			end
+			return Vector3.zero
+		end
+	end
+
+	-- Keep the ropes slack so they never pull you off the wall.
+	for _, hook in self.hooks do
+		local ropeLength = (hook.anchor.WorldPosition - root.Position).Magnitude
+		hook.rope.Length = math.max(Rig.minRopeLength, ropeLength + 0.5)
+	end
+	-- Hold a steady gap from the wall instead of pressing into it: pressing made the body
+	-- grind against the surface and spin.
+	local hold = if distance then math.clamp((distance - Rig.climbGap) * 8, -8, 8) else 0
+	root.AssemblyLinearVelocity = Vector3.yAxis * (up * Rig.climbSpeed)
+		+ right * (strafe * Rig.climbStrafeSpeed)
+		+ facing * hold
+	-- Stand upright facing the wall, set directly so nothing can tip or spin the body.
+	root.AssemblyAngularVelocity = Vector3.zero
+	root.CFrame = CFrame.lookAt(root.Position, root.Position + facing)
+	body.align.CFrame = CFrame.lookAt(Vector3.zero, facing)
+	return Vector3.new(0, workspace.Gravity * root.AssemblyMass, 0) -- cancels gravity
+end
+
+-- True while hooked or flying, when the Rig owns movement.
+function RigController.IsBusy(self: Self): boolean
+	return self.flying or next(self.hooks) ~= nil
+end
+
 function RigController._step(self: Self, dt: number)
 	local body = self.body
 	if not body or not body.root.Parent then
@@ -222,7 +417,8 @@ function RigController._step(self: Self, dt: number)
 	local mass = root.AssemblyMass
 	local camera = workspace.CurrentCamera
 	local look = camera.CFrame.LookVector
-	local move = body.humanoid.MoveDirection
+	local wish = self:_wishDirection()
+	local crouchHeld = controllers.MovementController.crouchHeld
 	local velocity = root.AssemblyLinearVelocity
 
 	local params = RaycastParams.new()
@@ -235,7 +431,16 @@ function RigController._step(self: Self, dt: number)
 	local boosting = false
 	local force = Vector3.zero
 
+	local wallNormal: Vector3?, wallDistance: number? = nil, nil
 	if hooked then
+		wallNormal, wallDistance = self:_climbWall(params, dt)
+	else
+		self.climbNormal = nil
+	end
+	self.climbing = wallNormal ~= nil
+	if wallNormal then
+		force = self:_climb(wallNormal, wallDistance, params, dt)
+	elseif hooked then
 		local center = Vector3.zero
 		local count = 0
 		for _, hook in self.hooks do
@@ -254,13 +459,21 @@ function RigController._step(self: Self, dt: number)
 			local thrust = if toward.Magnitude > 0.1 then toward.Unit * 0.65 + look * 0.35 else look
 			force += thrust.Unit * Rig.boostAcceleration * mass
 		end
-		force += move * Rig.steerAcceleration * mass
+		force += wish * Rig.steerAcceleration * mass
+		if crouchHeld then
+			force += Vector3.new(0, -Rig.diveAcceleration, 0) * mass
+		end
 	elseif self.flying then
 		if self.boostHeld and self.steam > 0 then
 			boosting = true
-			force += look * Rig.airBoostAcceleration * mass
+			local direction = if wish.Magnitude > 0.1 then wish.Unit else look
+			force += direction * Rig.airBoostAcceleration * mass
 		end
-		force += move * Rig.steerAcceleration * 0.6 * mass
+		-- Full 3D air control: steer sideways, and up or down by looking that way.
+		force += wish * Rig.airSteerAcceleration * mass
+		if crouchHeld then
+			force += Vector3.new(0, -Rig.diveAcceleration, 0) * mass
+		end
 		if grounded and velocity.Y <= 2 then
 			self:_setFlying(false)
 		end
@@ -301,12 +514,20 @@ function RigController._step(self: Self, dt: number)
 
 	-- Stay under the Rig's top speed (the server checks it too).
 	local limit = Rig.maxSpeed * 0.97
-	if self.flying and velocity.Magnitude > limit then
+	if self.flying and not self.climbing and velocity.Magnitude > limit then
 		root.AssemblyLinearVelocity = velocity.Unit * limit
 	end
 
-	if self.flying then
+	if self.flying and not self.climbing then
 		body.align.CFrame = controllers.CameraController:GetYawCFrame()
+		-- Only turning around the vertical axis is allowed, and not too fast, so scraping a
+		-- wall or ledge can never send the body tumbling.
+		local spin = root.AssemblyAngularVelocity
+		root.AssemblyAngularVelocity = Vector3.new(0, math.clamp(spin.Y, -12, 12), 0)
+		local heading = flatUnit(root.CFrame.LookVector)
+		if heading and root.CFrame.UpVector.Y < 0.98 then
+			root.CFrame = CFrame.lookAt(root.Position, root.Position + heading)
+		end
 	end
 
 	self.inRange.Left = self:_findTarget("Left") ~= nil
@@ -319,6 +540,8 @@ function RigController._onCharacter(self: Self, character: Model)
 	self.boostHeld = false
 	self.airBoost = false
 	self.steam = self.capacity
+	self.climbNormal = nil
+	self.climbing = false
 	self.body = nil
 
 	local humanoid = character:WaitForChild("Humanoid", 10)

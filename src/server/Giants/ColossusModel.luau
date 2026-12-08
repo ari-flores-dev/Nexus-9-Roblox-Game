@@ -237,7 +237,7 @@ function ColossusModel.build(cframe: CFrame, parent: Instance, coreSpot: string)
 	end
 	Build.light(eyes[1], Palette.Glow, 12, 1.5)
 
-	-- The Boiler Core. It never collides, so hooks pass by it, but bullets and the Lance hit it.
+	-- The Boiler Core. It never collides, so hooks pass by it, but bullets, pikes and sabres hit it.
 	local torso = segments.Torso
 	local core = Build.ball(model, 3.4, torso.CFrame, Palette.Glow, M.Neon, {
 		Name = "BoilerCore",
@@ -270,6 +270,7 @@ function ColossusModel.build(cframe: CFrame, parent: Instance, coreSpot: string)
 		end
 	end
 
+	Build.outline(model, 0.85)
 	model.PrimaryPart = root
 	model.Parent = parent
 
