@@ -13,7 +13,7 @@ return table.freeze({
 	Prone = 83800934726081,
 	Mantle = 131633156073677,
 	RigFly = 136162054098725,
-	WallClimb = 0,
+	WallClimb = 82765685779124,
 	AirDash = 106718966228067,
 	-- Weapons
 	HoldPistol = 104280161762660,
