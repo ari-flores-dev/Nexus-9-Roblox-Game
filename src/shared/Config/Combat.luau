@@ -139,6 +139,10 @@ return table.freeze({
 		airDashSpeed = 45, -- Shift in the air: a steam burst toward where you are steering
 		airDashCost = 10,
 		airDashCooldown = 0.6,
+		climbSpeed = 24, -- wall climbing, only while a hook is attached to that wall
+		climbStrafeSpeed = 14,
+		climbReach = 4.5, -- how close to the wall you must be
+		climbSteamPerSecond = 4,
 		gravity = 150, -- a little lower than Roblox's 196.2 so swings feel floaty
 		supplyCrateRadius = 10,
 		serverSpeedTolerance = 1.35,
@@ -186,9 +190,10 @@ return table.freeze({
 		diveUpSpeed = 26,
 		proneAfterDiveSeconds = 0.55,
 		mantleMinHeight = 2, -- ledge height above your feet, in studs
-		mantleMaxHeight = 8.5,
-		mantleReach = 3.5,
-		mantleSeconds = 0.32,
+		mantleMaxHeight = 14, -- extended after the second playtest
+		mantleReach = 5.5,
+		mantleSeconds = 0.3,
+		mantleSecondsPerStud = 0.025, -- taller ledges take a little longer
 		cameraDrop = table.freeze({ Crouch = 1.4, Slide = 2.1, Prone = 2.7, Dive = 1.2 }),
 		sprintFovBonus = 6,
 	}),

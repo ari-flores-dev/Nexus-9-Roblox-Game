@@ -34,6 +34,7 @@ type Mantle = {
 	finish: Vector3, -- root position standing on the ledge
 	yaw: CFrame,
 	t: number,
+	seconds: number,
 }
 
 local POSES: { [string]: CFrame } = {
@@ -66,6 +67,7 @@ local MovementController = {
 	crouchToggled = false,
 	lastSlideEnd = 0,
 	slideDirection = Vector3.zero,
+	carrySprint = false, -- the slide or dive started from a sprint
 	diveDirection = Vector3.zero,
 	mantle = nil :: Mantle?,
 	body = nil :: Body?,
@@ -74,27 +76,6 @@ local MovementController = {
 type Self = typeof(MovementController)
 
 local controllers: { [string]: any }
-local playerControls: any = nil
-
-local function setControls(enabled: boolean)
-	if not playerControls then
-		local ok, module = pcall(function()
-			local scripts = player:WaitForChild("PlayerScripts")
-			return (require :: any)(scripts:WaitForChild("PlayerModule"))
-		end)
-		if ok and module then
-			playerControls = module:GetControls()
-		end
-	end
-	if playerControls then
-		if enabled then
-			playerControls:Enable()
-		else
-			playerControls:Disable()
-		end
-	end
-end
-
 local function flat(v: Vector3): Vector3
 	local f = Vector3.new(v.X, 0, v.Z)
 	return if f.Magnitude > 1e-3 then f.Unit else Vector3.zero
@@ -112,13 +93,15 @@ function MovementController._enter(self: Self, state: State)
 	if not body then
 		return
 	end
-	local locked = state == "Slide" or state == "Dive" or state == "Mantle"
-	local wasLocked = previous == "Slide" or previous == "Dive" or previous == "Mantle"
-	if locked ~= wasLocked then
-		setControls(not locked)
-	end
 	if previous == "Slide" then
 		self.lastSlideEnd = os.clock()
+	end
+	-- Coming out of a slide or dive with the move keys still held keeps you sprinting.
+	if (state == "Walk" or state == "Sprint") and (previous == "Slide" or previous == "Prone") then
+		if self.carrySprint and body.humanoid.MoveDirection.Magnitude > 0.1 then
+			self.sprintToggled = true
+		end
+		self.carrySprint = false
 	end
 	controllers.CameraController.turnBody = state ~= "Mantle"
 	if state == "Dive" or state == "Mantle" then
@@ -137,6 +120,7 @@ function MovementController._moveOrFacing(self: Self): Vector3
 end
 
 function MovementController._startSlide(self: Self)
+	self.carrySprint = self.state == "Sprint"
 	self.slideDirection = self:_moveOrFacing()
 	self:_enter("Slide")
 end
@@ -146,6 +130,7 @@ function MovementController._startDive(self: Self, direction: Vector3)
 	if not body then
 		return
 	end
+	self.carrySprint = self.carrySprint or self.state == "Sprint"
 	self.diveDirection = direction
 	self:_enter("Dive")
 	body.humanoid:ChangeState(Enum.HumanoidStateType.Freefall)
@@ -179,7 +164,7 @@ function MovementController.TryMantle(self: Self): boolean
 
 	-- 1. A wall within reach, checked from knee height up to the head.
 	local wall: RaycastResult? = nil
-	for _, height in { 1.2, 2.6, 4.2 } do
+	for _, height in { 1.2, 2.6, 4.2, 6 } do
 		local origin = Vector3.new(root.Position.X, feetY + height, root.Position.Z)
 		local hit = workspace:Raycast(origin, forward * Tuning.mantleReach, params)
 		if hit and math.abs(hit.Normal.Y) < 0.5 then
@@ -220,6 +205,8 @@ function MovementController.TryMantle(self: Self): boolean
 		finish = finish,
 		yaw = CFrame.lookAt(Vector3.zero, inward).Rotation,
 		t = 0,
+		seconds = Tuning.mantleSeconds
+			+ Tuning.mantleSecondsPerStud * math.max(0, height - Tuning.mantleMinHeight),
 	}
 	self:_enter("Mantle")
 	return true
@@ -249,7 +236,6 @@ function MovementController._step(self: Self, dt: number)
 	if state == "Slide" then
 		local t = math.clamp(self.stateTime / Tuning.slideSeconds, 0, 1)
 		humanoid.WalkSpeed = Tuning.slideSpeed + (Tuning.slideEndSpeed - Tuning.slideSpeed) * t
-		humanoid:Move(self.slideDirection, false)
 		if
 			self.crouchHeld
 			and self.stateTime >= Tuning.holdToDiveSeconds
@@ -261,7 +247,6 @@ function MovementController._step(self: Self, dt: number)
 		end
 	elseif state == "Dive" then
 		humanoid.WalkSpeed = Tuning.diveSpeed
-		humanoid:Move(self.diveDirection, false)
 		if grounded and self.stateTime > 0.15 then
 			self:_enter("Prone")
 		end
@@ -275,7 +260,7 @@ function MovementController._step(self: Self, dt: number)
 		if not m then
 			self:_enter("Walk")
 		else
-			m.t += dt / Tuning.mantleSeconds
+			m.t += dt / m.seconds
 			local t = math.clamp(m.t, 0, 1)
 			local position
 			if t < 0.6 then
@@ -375,7 +360,6 @@ function MovementController._onCharacter(self: Self, character: Model)
 	self.crouchToggled = false
 	self.sprintToggled = false
 	self.pose = CFrame.identity
-	setControls(true)
 	local humanoid = character:WaitForChild("Humanoid", 10)
 	local root = character:WaitForChild("HumanoidRootPart", 10)
 	if not humanoid or not humanoid:IsA("Humanoid") or not root or not root:IsA("BasePart") then
@@ -398,9 +382,6 @@ function MovementController._onCharacter(self: Self, character: Model)
 		baseC0 = if rootJoint then rootJoint.C0 else CFrame.identity,
 		isR15 = isR15,
 	}
-	humanoid.Died:Connect(function()
-		setControls(true)
-	end)
 end
 
 function MovementController.Init(_self: Self, all: { [string]: any })
@@ -460,6 +441,19 @@ function MovementController.Start(self: Self)
 	end
 	RunService.Heartbeat:Connect(function(dt: number)
 		self:_step(dt)
+	end)
+	-- Slides and dives steer the character themselves. This runs right after Roblox's control
+	-- script each frame, so your keys stay held (no need to press W again afterwards).
+	RunService:BindToRenderStep("NexusMovementOverride", Enum.RenderPriority.Input.Value + 1, function()
+		local body = self.body
+		if not body then
+			return
+		end
+		if self.state == "Slide" then
+			body.humanoid:Move(self.slideDirection, false)
+		elseif self.state == "Dive" then
+			body.humanoid:Move(self.diveDirection, false)
+		end
 	end)
 end
 

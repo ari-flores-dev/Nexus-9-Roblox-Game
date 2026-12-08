@@ -52,6 +52,7 @@ local RigController = {
 	others = {} :: { [string]: Beam }, -- other players' cables
 	nearCrate = false,
 	lastDash = 0,
+	climbing = false,
 }
 
 type Self = typeof(RigController)
@@ -253,6 +254,76 @@ function RigController.AirDash(self: Self): boolean
 	return true
 end
 
+-- The wall right in front of you, if one of your hooks is attached to it. Wall climbing only
+-- works on a surface you are hooked to.
+function RigController._hookedWall(self: Self, params: RaycastParams): RaycastResult?
+	local body = self.body
+	if not body then
+		return nil
+	end
+	local root = body.root
+	for _, hook in self.hooks do
+		local part = hook.anchor.Parent
+		local toward = hook.anchor.WorldPosition - root.Position
+		local flat = Vector3.new(toward.X, 0, toward.Z)
+		if part and flat.Magnitude > 0.05 then
+			local hit = workspace:Raycast(root.Position, flat.Unit * Rig.climbReach, params)
+			if
+				hit
+				and math.abs(hit.Normal.Y) < 0.6
+				and (hit.Instance == part or hit.Instance.Parent == part.Parent)
+			then
+				return hit
+			end
+		end
+	end
+	return nil
+end
+
+-- Climbs the wall: push toward it (W when facing it) to go up, away to go down, sideways to
+-- shimmy. With no input you cling. At the top you mantle onto the ledge. Returns the force
+-- to apply this frame.
+function RigController._climb(self: Self, wall: RaycastResult, params: RaycastParams, dt: number): Vector3
+	local body = self.body :: Body
+	local root = body.root
+	local normal = Vector3.new(wall.Normal.X, 0, wall.Normal.Z).Unit
+	local facing = -normal
+	local right = facing:Cross(Vector3.yAxis)
+	local move = body.humanoid.MoveDirection
+	local up = move:Dot(facing)
+	local strafe = move:Dot(right)
+	if self.steam <= 0 then
+		up = math.min(up, -0.25) -- out of Steam: you slide down
+	elseif math.abs(up) > 0.1 or math.abs(strafe) > 0.1 then
+		self.steam = math.max(0, self.steam - Rig.climbSteamPerSecond * dt)
+	end
+
+	-- Reached the top: nothing in front of your head any more.
+	if up > 0.3 then
+		local head =
+			workspace:Raycast(root.Position + Vector3.new(0, 2.6, 0), facing * (Rig.climbReach + 1), params)
+		if not head then
+			self:DetachAll(true)
+			self:_setFlying(false)
+			if not controllers.MovementController:TryMantle() then
+				root.AssemblyLinearVelocity = Vector3.new(0, 32, 0) + facing * 12
+			end
+			return Vector3.zero
+		end
+	end
+
+	-- Keep the ropes slack so they never pull you off the wall.
+	for _, hook in self.hooks do
+		local distance = (hook.anchor.WorldPosition - root.Position).Magnitude
+		hook.rope.Length = math.max(Rig.minRopeLength, distance + 0.5)
+	end
+	root.AssemblyLinearVelocity = Vector3.yAxis * (up * Rig.climbSpeed)
+		+ right * (strafe * Rig.climbStrafeSpeed)
+		+ facing * 2
+	body.align.CFrame = CFrame.lookAt(Vector3.zero, facing)
+	return Vector3.new(0, workspace.Gravity * root.AssemblyMass, 0) -- cancels gravity
+end
+
 -- True while hooked or flying, when the Rig owns movement.
 function RigController.IsBusy(self: Self): boolean
 	return self.flying or next(self.hooks) ~= nil
@@ -292,7 +363,11 @@ function RigController._step(self: Self, dt: number)
 	local boosting = false
 	local force = Vector3.zero
 
-	if hooked then
+	local wall = if hooked and not self.boostHeld then self:_hookedWall(params) else nil
+	self.climbing = wall ~= nil
+	if wall then
+		force = self:_climb(wall, params, dt)
+	elseif hooked then
 		local center = Vector3.zero
 		local count = 0
 		for _, hook in self.hooks do
@@ -366,11 +441,11 @@ function RigController._step(self: Self, dt: number)
 
 	-- Stay under the Rig's top speed (the server checks it too).
 	local limit = Rig.maxSpeed * 0.97
-	if self.flying and velocity.Magnitude > limit then
+	if self.flying and not self.climbing and velocity.Magnitude > limit then
 		root.AssemblyLinearVelocity = velocity.Unit * limit
 	end
 
-	if self.flying then
+	if self.flying and not self.climbing then
 		body.align.CFrame = controllers.CameraController:GetYawCFrame()
 	end
 
