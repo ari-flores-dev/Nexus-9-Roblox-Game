@@ -7,6 +7,7 @@
 -- Each state plays its animation through AnimationController. Until an animation is uploaded,
 -- that state falls back to tilting and lowering the root joint (visible only to you).
 local ContextActionService = game:GetService("ContextActionService")
+local PhysicsService = game:GetService("PhysicsService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -14,6 +15,7 @@ local RunService = game:GetService("RunService")
 local Combat = require(ReplicatedStorage.Shared.Config.Combat)
 
 local Tuning = Combat.Movement
+local MANTLE_GROUP = "NexusMantle" -- registered by WorldService; passes through the world
 local WALK_SPEED = Combat.Soldier.walkSpeed
 local player = Players.LocalPlayer
 
@@ -70,6 +72,7 @@ local MovementController = {
 	carrySprint = false, -- the slide or dive started from a sprint
 	diveDirection = Vector3.zero,
 	mantle = nil :: Mantle?,
+	ghosted = {} :: { [BasePart]: string }, -- collision groups to restore after a mantle
 	body = nil :: Body?,
 	pose = CFrame.identity,
 }
@@ -137,8 +140,40 @@ function MovementController._startDive(self: Self, direction: Vector3)
 	body.root.AssemblyLinearVelocity = direction * Tuning.diveSpeed + Vector3.new(0, Tuning.diveUpSpeed, 0)
 end
 
+-- While mantling, the body passes through the ledge instead of grinding against its edge
+-- (the grinding is what spun the character). Physics is off for the body until it stands.
+function MovementController._setGhost(self: Self, on: boolean)
+	local body = self.body
+	for part, group in self.ghosted do
+		if part.Parent then
+			part.CollisionGroup = group
+		end
+	end
+	table.clear(self.ghosted)
+	if not body then
+		return
+	end
+	if on then
+		if PhysicsService:IsCollisionGroupRegistered(MANTLE_GROUP) then
+			for _, part in body.character:GetDescendants() do
+				if part:IsA("BasePart") then
+					self.ghosted[part] = part.CollisionGroup
+					part.CollisionGroup = MANTLE_GROUP
+				end
+			end
+		end
+		body.humanoid.PlatformStand = true
+	else
+		body.humanoid.PlatformStand = false
+		if body.humanoid.Health > 0 then
+			body.humanoid:ChangeState(Enum.HumanoidStateType.Running)
+		end
+	end
+end
+
 -- Looks for a ledge in front of the soldier and starts climbing it. Returns true if it did.
-function MovementController.TryMantle(self: Self): boolean
+-- `direction` overrides where to look (the wall-climb passes the wall it is on).
+function MovementController.TryMantle(self: Self, direction: Vector3?): boolean
 	local body = self.body
 	if not body or self.state == "Mantle" or self.state == "Dive" or body.humanoid.Health <= 0 then
 		return false
@@ -147,7 +182,7 @@ function MovementController.TryMantle(self: Self): boolean
 		return false
 	end
 	local root = body.root
-	local forward = self:_moveOrFacing()
+	local forward = if direction then flat(direction) else self:_moveOrFacing()
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	local exclude: { Instance } = { body.character }
@@ -208,6 +243,7 @@ function MovementController.TryMantle(self: Self): boolean
 		seconds = Tuning.mantleSeconds
 			+ Tuning.mantleSecondsPerStud * math.max(0, height - Tuning.mantleMinHeight),
 	}
+	self:_setGhost(true)
 	self:_enter("Mantle")
 	return true
 end
@@ -258,6 +294,7 @@ function MovementController._step(self: Self, dt: number)
 	elseif state == "Mantle" then
 		local m = self.mantle
 		if not m then
+			self:_setGhost(false)
 			self:_enter("Walk")
 		else
 			m.t += dt / m.seconds
@@ -271,8 +308,10 @@ function MovementController._step(self: Self, dt: number)
 			end
 			root.CFrame = CFrame.new(position) * m.yaw
 			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
 			if t >= 1 then
 				self.mantle = nil
+				self:_setGhost(false)
 				self:_enter("Walk")
 			end
 		end
@@ -363,6 +402,7 @@ function MovementController._onCrouch(self: Self, began: boolean)
 end
 
 function MovementController._onCharacter(self: Self, character: Model)
+	table.clear(self.ghosted)
 	self.body = nil
 	self.mantle = nil
 	self.state = "Walk"

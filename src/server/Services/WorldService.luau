@@ -1,6 +1,7 @@
 --!strict
 -- WorldService: builds the greybox arena, lighting and training dummies when the server starts.
 local Lighting = game:GetService("Lighting")
+local PhysicsService = game:GetService("PhysicsService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Combat = require(ReplicatedStorage.Shared.Config.Combat)
@@ -22,6 +23,10 @@ function WorldService:Init(_services: { [string]: any })
 	local effects = Instance.new("Folder")
 	effects.Name = "Effects" -- tracers, shockwaves and other short-lived parts
 	effects.Parent = workspace
+
+	-- Mantling soldiers pass through the ledge they climb (see MovementController).
+	PhysicsService:RegisterCollisionGroup("NexusMantle")
+	PhysicsService:CollisionGroupSetCollidable("NexusMantle", "Default", false)
 
 	workspace.Gravity = Combat.Rig.gravity
 	Arena.light(Lighting)

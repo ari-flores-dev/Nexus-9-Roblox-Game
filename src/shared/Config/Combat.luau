@@ -142,6 +142,7 @@ return table.freeze({
 		climbSpeed = 24, -- wall climbing, only while a hook is attached to that wall
 		climbStrafeSpeed = 14,
 		climbReach = 4.5, -- how close to the wall you must be
+		climbGap = 1.4, -- studs kept between your root and the wall while climbing
 		climbSteamPerSecond = 4,
 		gravity = 150, -- a little lower than Roblox's 196.2 so swings feel floaty
 		supplyCrateRadius = 10,

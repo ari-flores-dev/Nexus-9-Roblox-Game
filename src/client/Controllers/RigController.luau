@@ -53,6 +53,8 @@ local RigController = {
 	nearCrate = false,
 	lastDash = 0,
 	climbing = false,
+	climbNormal = nil :: Vector3?, -- the wall you are on, kept steady while you climb
+	climbLost = 0, -- seconds the wall has been out of reach (short gaps are forgiven)
 }
 
 type Self = typeof(RigController)
@@ -280,13 +282,56 @@ function RigController._hookedWall(self: Self, params: RaycastParams): RaycastRe
 	return nil
 end
 
+local function flatUnit(v: Vector3): Vector3?
+	local f = Vector3.new(v.X, 0, v.Z)
+	return if f.Magnitude > 1e-3 then f.Unit else nil
+end
+
+-- Finds the wall to climb this frame. Once you are on a wall its direction is locked, so the
+-- body never flips between faces at corners or seams. Returns the wall's outward direction and
+-- how far away it is (nil during a short gap, such as a window or a gap between parts).
+function RigController._climbWall(self: Self, params: RaycastParams, dt: number): (Vector3?, number?)
+	local body = self.body :: Body
+	local root = body.root
+	local current = self.climbNormal
+	if current then
+		local hit = workspace:Raycast(root.Position, -current * (Rig.climbReach + 1.5), params)
+		local normal = if hit and math.abs(hit.Normal.Y) < 0.6 then flatUnit(hit.Normal) else nil
+		if hit and normal and normal:Dot(current) > 0.7 then
+			-- Follow gentle curves, never sharp corners.
+			self.climbNormal = current:Lerp(normal, math.min(1, dt * 6)).Unit
+			self.climbLost = 0
+			return self.climbNormal, (hit.Position - root.Position):Dot(-current)
+		end
+		self.climbLost += dt
+		if self.climbLost < 0.2 then
+			return current, nil
+		end
+		self.climbNormal = nil
+		return nil, nil
+	end
+	local hit = self:_hookedWall(params)
+	local normal = if hit then flatUnit(hit.Normal) else nil
+	if hit and normal then
+		self.climbNormal = normal
+		self.climbLost = 0
+		return normal, (hit.Position - root.Position):Dot(-normal)
+	end
+	return nil, nil
+end
+
 -- Climbs the wall: push toward it (W when facing it) to go up, away to go down, sideways to
 -- shimmy. With no input you cling. At the top you mantle onto the ledge. Returns the force
 -- to apply this frame.
-function RigController._climb(self: Self, wall: RaycastResult, params: RaycastParams, dt: number): Vector3
+function RigController._climb(
+	self: Self,
+	normal: Vector3,
+	distance: number?,
+	params: RaycastParams,
+	dt: number
+): Vector3
 	local body = self.body :: Body
 	local root = body.root
-	local normal = Vector3.new(wall.Normal.X, 0, wall.Normal.Z).Unit
 	local facing = -normal
 	local right = facing:Cross(Vector3.yAxis)
 	local move = body.humanoid.MoveDirection
@@ -304,8 +349,10 @@ function RigController._climb(self: Self, wall: RaycastResult, params: RaycastPa
 			workspace:Raycast(root.Position + Vector3.new(0, 2.6, 0), facing * (Rig.climbReach + 1), params)
 		if not head then
 			self:DetachAll(true)
+			self.climbNormal = nil
+			self.climbing = false
 			self:_setFlying(false)
-			if not controllers.MovementController:TryMantle() then
+			if not controllers.MovementController:TryMantle(facing) then
 				root.AssemblyLinearVelocity = Vector3.new(0, 32, 0) + facing * 12
 			end
 			return Vector3.zero
@@ -314,12 +361,16 @@ function RigController._climb(self: Self, wall: RaycastResult, params: RaycastPa
 
 	-- Keep the ropes slack so they never pull you off the wall.
 	for _, hook in self.hooks do
-		local distance = (hook.anchor.WorldPosition - root.Position).Magnitude
-		hook.rope.Length = math.max(Rig.minRopeLength, distance + 0.5)
+		local ropeLength = (hook.anchor.WorldPosition - root.Position).Magnitude
+		hook.rope.Length = math.max(Rig.minRopeLength, ropeLength + 0.5)
 	end
+	-- Hold a steady gap from the wall instead of pressing into it: pressing made the body
+	-- grind against the surface and spin.
+	local hold = if distance then math.clamp((distance - Rig.climbGap) * 8, -8, 8) else 0
 	root.AssemblyLinearVelocity = Vector3.yAxis * (up * Rig.climbSpeed)
 		+ right * (strafe * Rig.climbStrafeSpeed)
-		+ facing * 2
+		+ facing * hold
+	root.AssemblyAngularVelocity = Vector3.zero
 	body.align.CFrame = CFrame.lookAt(Vector3.zero, facing)
 	return Vector3.new(0, workspace.Gravity * root.AssemblyMass, 0) -- cancels gravity
 end
@@ -363,10 +414,15 @@ function RigController._step(self: Self, dt: number)
 	local boosting = false
 	local force = Vector3.zero
 
-	local wall = if hooked and not self.boostHeld then self:_hookedWall(params) else nil
-	self.climbing = wall ~= nil
-	if wall then
-		force = self:_climb(wall, params, dt)
+	local wallNormal: Vector3?, wallDistance: number? = nil, nil
+	if hooked and not self.boostHeld then
+		wallNormal, wallDistance = self:_climbWall(params, dt)
+	else
+		self.climbNormal = nil
+	end
+	self.climbing = wallNormal ~= nil
+	if wallNormal then
+		force = self:_climb(wallNormal, wallDistance, params, dt)
 	elseif hooked then
 		local center = Vector3.zero
 		local count = 0
@@ -459,6 +515,8 @@ function RigController._onCharacter(self: Self, character: Model)
 	self.boostHeld = false
 	self.airBoost = false
 	self.steam = self.capacity
+	self.climbNormal = nil
+	self.climbing = false
 	self.body = nil
 
 	local humanoid = character:WaitForChild("Humanoid", 10)
