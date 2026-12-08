@@ -21,10 +21,9 @@ return table.freeze({
 		aimSensitivityMultiplier = 0.55,
 		pitchLimit = math.rad(80),
 	}),
-	-- The prototype loadout, in slot order (keys 1 to 4). The Lever Carbine stays defined for the
-	-- class loadouts in step 3.
-	Loadout = table.freeze({ "KestrelPistol", "HarrierCarbine", "BlastPikes", "RigSabres" }),
-	DefaultWeapon = "KestrelPistol",
+	-- Each class has its own loadout (Config/Classes). This is the fallback when no class is set.
+	Loadout = table.freeze({ "LeverCarbine", "KestrelPistol", "BlastPikes", "RigSabres" }),
+	DefaultWeapon = "LeverCarbine",
 	Weapons = table.freeze({
 		-- Broom-handle service pistol: magazine ahead of the trigger, long slim barrel.
 		KestrelPistol = table.freeze({
@@ -81,6 +80,26 @@ return table.freeze({
 			aimSpreadDegrees = 0.35,
 			recoilDegrees = 0.9,
 			aimFov = 42,
+		}),
+		-- Drum-fed pump trench gun: eight pellets per shell, brutal up close, weak past 40 studs.
+		DrumTrenchGun = table.freeze({
+			kind = "Gun",
+			displayName = "Drum Trench Gun",
+			automatic = false,
+			pellets = 8,
+			damage = 19, -- per pellet
+			minDamage = 4,
+			falloffStart = 14,
+			falloffEnd = 55,
+			range = 140,
+			headMultiplier = 1.25,
+			fireInterval = 0.8,
+			magazine = 6,
+			reloadSeconds = 2.6,
+			hipSpreadDegrees = 5,
+			aimSpreadDegrees = 3.6,
+			recoilDegrees = 4.5,
+			aimFov = 55,
 		}),
 		-- Rocket-driven harpoons fired from tubes on the Rig. They stick where they hit and burst
 		-- after a short fuse. The main tool for breaking a Boiler Core from range.

@@ -2,7 +2,6 @@
 -- One AI Colossus: picks targets, walks the freight lot, stomps, swipes, shakes off riders,
 -- takes damage by zone, cripples limbs, moves its Boiler Core and collapses when killed.
 local CollectionService = game:GetService("CollectionService")
-local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 
@@ -10,6 +9,7 @@ local Combat = require(ReplicatedStorage.Shared.Config.Combat)
 local CombatMath = require(ReplicatedStorage.Shared.CombatMath)
 local Net = require(ReplicatedStorage.Shared.Net)
 local Palette = require(ReplicatedStorage.Shared.Palette)
+local Soldiers = require(script.Parent.Parent.Match.Soldiers)
 local ColossusModel = require(script.Parent.ColossusModel)
 
 local Tuning = Combat.Colossus
@@ -62,17 +62,9 @@ export type Colossus = {
 local knockbackEvent = Net.event("Knockback")
 local rng = Random.new()
 
-local function aliveRoot(player: Player): (BasePart?, Humanoid?)
-	local character = player.Character
-	if not character then
-		return nil, nil
-	end
-	local humanoid = character:FindFirstChildOfClass("Humanoid")
-	local root = character:FindFirstChild("HumanoidRootPart")
-	if humanoid and humanoid.Health > 0 and root and root:IsA("BasePart") then
-		return root, humanoid
-	end
-	return nil, nil
+-- Every living soldier (players and bots) as root and humanoid pairs.
+local function targets(): { Soldiers.Soldier }
+	return Soldiers.alive()
 end
 
 local function flat(v: Vector3): Vector3
@@ -151,41 +143,38 @@ end
 local function nearestTarget(self: Colossus): BasePart?
 	local best: BasePart? = nil
 	local bestDistance = Tuning.aggroRange
-	for _, player in Players:GetPlayers() do
-		local root = aliveRoot(player)
-		if root then
-			local distance = flat(root.Position - self.position).Magnitude
-			if distance < bestDistance then
-				best, bestDistance = root, distance
-			end
+	for _, soldier in targets() do
+		local root = soldier.root
+		local distance = flat(root.Position - self.position).Magnitude
+		if distance < bestDistance then
+			best, bestDistance = root, distance
 		end
 	end
 	return best
 end
 
--- Players standing or hooked on the giant's back and shoulders.
-local function riders(self: Colossus): { Player }
+-- Soldiers standing or hooked on the giant's back and shoulders.
+local function riders(self: Colossus): { Soldiers.Soldier }
 	local torso = self.rig.segments.Torso
 	local list = {}
-	for _, player in Players:GetPlayers() do
-		local root = aliveRoot(player)
+	for _, soldier in targets() do
+		local root = soldier.root
 		if
-			root
-			and (root.Position - torso.Position).Magnitude < Tuning.shakeRadius
+			(root.Position - torso.Position).Magnitude < Tuning.shakeRadius
 			and root.Position.Y > self.rig.root.Position.Y + 2
 		then
-			table.insert(list, player)
+			table.insert(list, soldier)
 		end
 	end
 	return list
 end
 
 local function hurtPlayersIn(center: Vector3, radius: number, damage: number, push: (Vector3) -> Vector3)
-	for _, player in Players:GetPlayers() do
-		local root, humanoid = aliveRoot(player)
-		if root and humanoid and (root.Position - center).Magnitude <= radius then
-			humanoid:TakeDamage(damage)
-			knockbackEvent:FireClient(player, push(root.Position))
+	for _, soldier in targets() do
+		local root = soldier.root
+		if (root.Position - center).Magnitude <= radius then
+			Soldiers.damage(soldier, nil, damage, "Colossus")
+			Soldiers.push(soldier, push(root.Position), knockbackEvent)
 		end
 	end
 end
