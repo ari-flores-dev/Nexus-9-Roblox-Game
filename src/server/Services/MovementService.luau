@@ -6,6 +6,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
+local Classes = require(ReplicatedStorage.Shared.Config.Classes)
 local Combat = require(ReplicatedStorage.Shared.Config.Combat)
 local Net = require(ReplicatedStorage.Shared.Net)
 
@@ -60,7 +61,8 @@ local function onHookRequest(player: Player, side: any, part: any, offset: any)
 		return
 	end
 	local point = part.CFrame:PointToWorldSpace(offset)
-	local reach = Rig.hookRange + Rig.serverHookSlack
+	local class = (Classes.ById :: any)[player:GetAttribute("Class") or Classes.Default]
+	local reach = (if class then class.hookRange else Rig.hookRange) + Rig.serverHookSlack
 	if (point - root.Position).Magnitude > reach then
 		reject(player, side)
 		return

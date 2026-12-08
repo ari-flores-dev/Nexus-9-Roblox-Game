@@ -9,6 +9,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Match = require(ReplicatedStorage.Shared.Config.Match)
 local Palette = require(ReplicatedStorage.Shared.Palette)
+local Arena = require(script.Parent.Arena)
 local Build = require(script.Parent.Build)
 
 local Frontline = {}
@@ -174,10 +175,11 @@ local function grandBoiler(parent: Instance, position: Vector3): Model
 	return model
 end
 
--- Sandbag walls and supply crates around a spawn so it is not bare ground.
+-- Sandbag walls and a supply crate at each spawn so it is not bare ground.
 local function spawnCover(parent: Instance, center: Vector3, faceNorth: boolean)
 	local model = Build.model("SpawnCover", parent)
 	local ahead = if faceNorth then -1 else 1
+	Arena.supplyCrate(model, CFrame.new(center + Vector3.new(22, 0, ahead * 10)))
 	for _, x in { -30, -10, 10, 30 } do
 		local wall = center + Vector3.new(x, 0, ahead * 18)
 		for row = 0, 2 do
