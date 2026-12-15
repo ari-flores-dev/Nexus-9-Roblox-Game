@@ -284,10 +284,11 @@ local function spawnBot(bot: Bot)
 	bot.nextJump = 0
 
 	-- Animations: stock locomotion plus the weapon hold uploaded for players.
-	local animator = humanoid:FindFirstChildOfClass("Animator")
+	local animator: Animator? = humanoid:FindFirstChildOfClass("Animator")
 	if not animator then
-		animator = Instance.new("Animator")
-		animator.Parent = humanoid
+		local created = Instance.new("Animator")
+		created.Parent = humanoid
+		animator = created
 	end
 	bot.tracks = {}
 	bot.moveTrack = nil
@@ -468,7 +469,7 @@ local function chooseGoal(bot: Bot)
 	end
 	local position = (bot.root :: BasePart).Position
 	local pick = active[1]
-	local attacker = bot.combatant.team == Match.Attackers
+	local attacker = services.MatchService:IsAttacking(bot.combatant.team)
 	if attacker then
 		-- Attackers mostly go for the nearest point, with some spread across the others.
 		table.sort(active, function(a, b)
@@ -1020,7 +1021,7 @@ end
 
 -- Adds or removes bots so each team has Match.teamSize soldiers.
 function BotService:Reconcile()
-	if services.MatchService:GetState() ~= "Battle" then
+	if not services.MatchService:WantsBots() then
 		return
 	end
 	for _, team in { Match.Attackers, Match.Defenders } do
@@ -1109,7 +1110,7 @@ function BotService:Start()
 			end
 		end
 		local now = clock()
-		local battle = services.MatchService:GetState() == "Battle"
+		local battle = services.MatchService:WantsBots()
 		for _, bot in bots do
 			if bot.alive and bot.humanoid and bot.root then
 				if bot.humanoid.Health <= 0 then

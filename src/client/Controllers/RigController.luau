@@ -40,8 +40,20 @@ type Body = {
 -- Steam tank size and hook range come from your class (set when you deploy).
 local STEAM_CAPACITY: number = (Classes.ById :: any)[Classes.Default].steamCapacity
 
+-- Last Bastion: the Rig is unpowered until the Boiler is lit (and while you're downed).
+local function rigLocked(): boolean
+	return player:GetAttribute("RigLocked") == true
+end
+
+-- Bellows tonic: a bigger tank that refills faster.
+local function steamMult(): number
+	local value = player:GetAttribute("SteamMult")
+	return if typeof(value) == "number" then math.clamp(value, 1, 2) else 1
+end
+
 local RigController = {
 	capacity = STEAM_CAPACITY,
+	classCapacity = STEAM_CAPACITY,
 	hookRange = Rig.hookRange,
 	steam = STEAM_CAPACITY,
 	hooks = {} :: { [string]: Hook },
@@ -177,6 +189,14 @@ function RigController.Fire(self: Self, side: Side)
 	if not body or body.humanoid.Health <= 0 then
 		return
 	end
+	if rigLocked() then
+		controllers.UIController:Notice(
+			if player:GetAttribute("Downed")
+				then "Your Rig is down with you"
+				else "Rig unpowered: light the Boiler in the Old Keep"
+		)
+		return
+	end
 	if self.steam < Rig.hookCost then
 		controllers.UIController:Notice("Out of Steam")
 		return
@@ -239,7 +259,7 @@ function RigController.AirDash(self: Self): boolean
 	end
 	local airborne = self.flying or body.humanoid.FloorMaterial == Enum.Material.Air
 	local now = os.clock()
-	if not airborne or now - self.lastDash < Rig.airDashCooldown then
+	if not airborne or now - self.lastDash < Rig.airDashCooldown or rigLocked() then
 		return false
 	end
 	if self.steam < Rig.airDashCost then
@@ -409,9 +429,11 @@ function RigController._step(self: Self, dt: number)
 		self:DetachAll(false)
 		return
 	end
-	-- Drop hooks whose surface is gone (for example a Colossus that despawned).
+	-- Drop hooks whose surface is gone (for example a Colossus that despawned), and all of
+	-- them when the Rig loses power (downed in Last Bastion).
+	local locked = rigLocked()
 	for side, hook in self.hooks do
-		if not hook.anchor:IsDescendantOf(workspace) then
+		if locked or not hook.anchor:IsDescendantOf(workspace) then
 			self:Detach(side, true)
 		end
 	end
@@ -482,7 +504,7 @@ function RigController._step(self: Self, dt: number)
 		end
 	else
 		if grounded then
-			self.steam = math.min(self.capacity, self.steam + Rig.groundRefillPerSecond * dt)
+			self.steam = math.min(self.capacity, self.steam + Rig.groundRefillPerSecond * steamMult() * dt)
 		elseif self.airBoost and self.steam > 0 then
 			-- Boost pressed mid-air: start flying on steam jets alone.
 			self:_setFlying(true)
@@ -540,7 +562,8 @@ end
 function RigController._onCharacter(self: Self, character: Model)
 	local class = (Classes.ById :: any)[player:GetAttribute("Class") or Classes.Default]
 		or (Classes.ById :: any)[Classes.Default]
-	self.capacity = class.steamCapacity
+	self.classCapacity = class.steamCapacity
+	self.capacity = class.steamCapacity * steamMult()
 	self.hookRange = class.hookRange
 	self:DetachAll(false)
 	self.flying = false
@@ -655,6 +678,10 @@ function RigController.Init(_self: Self, all: { [string]: any })
 end
 
 function RigController.Start(self: Self)
+	player:GetAttributeChangedSignal("SteamMult"):Connect(function()
+		self.capacity = self.classCapacity * steamMult()
+		self.steam = math.min(self.steam, self.capacity)
+	end)
 	local function hookAction(side: Side)
 		return function(_: string, state: Enum.UserInputState): Enum.ContextActionResult
 			if state == Enum.UserInputState.Begin then

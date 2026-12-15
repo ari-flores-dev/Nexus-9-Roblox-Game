@@ -56,6 +56,11 @@ local function onHookRequest(player: Player, side: any, part: any, offset: any)
 	end
 	local root = rootOf(player)
 	local character = player.Character
+	-- Last Bastion: the Rig stays unpowered until the Power is on, and in last stand.
+	if player:GetAttribute("RigLocked") == true then
+		reject(player, side)
+		return
+	end
 	if not root or not character or not part:IsDescendantOf(workspace) then
 		reject(player, side)
 		return

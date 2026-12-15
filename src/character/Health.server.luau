@@ -21,7 +21,12 @@ end)
 
 while humanoid.Health > 0 and humanoid.Parent do
 	local dt = task.wait(0.25)
-	if humanoid.Health < humanoid.MaxHealth and os.clock() - lastHurt >= Soldier.regenDelaySeconds then
+	-- No healing while downed in Last Bastion (a revive sets the health back).
+	if
+		humanoid.Health < humanoid.MaxHealth
+		and os.clock() - lastHurt >= Soldier.regenDelaySeconds
+		and not character:GetAttribute("Downed")
+	then
 		humanoid.Health = math.min(humanoid.MaxHealth, humanoid.Health + Soldier.regenPerSecond * dt)
 	end
 end

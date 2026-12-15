@@ -2,7 +2,8 @@
 -- MovementController: on-foot omni-movement. Sprint in any direction (Shift), crouch (C or
 -- Ctrl), slide (crouch while sprinting), dive (hold crouch while sprinting, or crouch in the
 -- air during a sprint jump), and mantle (jump at a ledge). While the Skyhook Rig is flying,
--- the Rig owns movement and this controller stays out of the way.
+-- the Rig owns movement and this controller stays out of the way. Downed in Last Bastion, you
+-- crawl and can't jump; the Fleetfoot tonic speeds up sprints and slides.
 --
 -- Each state plays its animation through AnimationController. Until an animation is uploaded,
 -- that state falls back to tilting and lowering the root joint (visible only to you).
@@ -12,6 +13,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
+local Bastion = require(ReplicatedStorage.Shared.Config.Bastion)
 local Combat = require(ReplicatedStorage.Shared.Config.Combat)
 
 local Tuning = Combat.Movement
@@ -75,6 +77,7 @@ local MovementController = {
 	ghosted = {} :: { [BasePart]: string }, -- collision groups to restore after a mantle
 	body = nil :: Body?,
 	pose = CFrame.identity,
+	wasDowned = false,
 }
 type Self = typeof(MovementController)
 
@@ -82,6 +85,12 @@ local controllers: { [string]: any }
 local function flat(v: Vector3): Vector3
 	local f = Vector3.new(v.X, 0, v.Z)
 	return if f.Magnitude > 1e-3 then f.Unit else Vector3.zero
+end
+
+-- Fleetfoot (Last Bastion): sprint and slide speed multiplier.
+local function sprintMult(): number
+	local value = player:GetAttribute("SprintMult")
+	return if typeof(value) == "number" then math.clamp(value, 1, 1.5) else 1
 end
 
 local function rigBusy(): boolean
@@ -269,9 +278,27 @@ function MovementController._step(self: Self, dt: number)
 		state = "Walk"
 	end
 
-	if state == "Slide" then
+	local isDowned = player:GetAttribute("Downed") == true
+	if isDowned ~= self.wasDowned then
+		self.wasDowned = isDowned
+		humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, not isDowned)
+		if not isDowned then
+			self:_enter("Walk")
+			state = "Walk"
+		end
+	end
+
+	if isDowned then
+		-- Last stand: crawl, pistol only.
+		if state ~= "Prone" then
+			self:_enter("Prone")
+		end
+		self.stateTime = 0
+		humanoid.WalkSpeed = Bastion.downedCrawlSpeed
+	elseif state == "Slide" then
 		local t = math.clamp(self.stateTime / Tuning.slideSeconds, 0, 1)
-		humanoid.WalkSpeed = Tuning.slideSpeed + (Tuning.slideEndSpeed - Tuning.slideSpeed) * t
+		humanoid.WalkSpeed = (Tuning.slideSpeed + (Tuning.slideEndSpeed - Tuning.slideSpeed) * t)
+			* sprintMult()
 		if
 			self.crouchHeld
 			and self.stateTime >= Tuning.holdToDiveSeconds
@@ -330,7 +357,7 @@ function MovementController._step(self: Self, dt: number)
 		end
 		humanoid.WalkSpeed = if want == "Crouch"
 			then Tuning.crouchSpeed
-			elseif want == "Sprint" then Tuning.sprintSpeed
+			elseif want == "Sprint" then Tuning.sprintSpeed * sprintMult()
 			else WALK_SPEED
 		-- Holding jump in the air against a ledge climbs it.
 		if not grounded and self.jumpHeld and moving and not rigBusy() then
@@ -409,6 +436,7 @@ function MovementController._onCharacter(self: Self, character: Model)
 	self.crouchToggled = false
 	self.sprintToggled = false
 	self.pose = CFrame.identity
+	self.wasDowned = false
 	local humanoid = character:WaitForChild("Humanoid", 10)
 	local root = character:WaitForChild("HumanoidRootPart", 10)
 	if not humanoid or not humanoid:IsA("Humanoid") or not root or not root:IsA("BasePart") then

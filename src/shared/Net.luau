@@ -23,6 +23,9 @@ local EVENTS = table.freeze({
 	"Deploy", -- client -> server: spawn now, if your respawn timer is done
 	"KillFeed", -- server -> all: killer name, killer team, victim name, victim team, weapon name
 	"MatchEvent", -- server -> all: kind, title, subtitle (phase changes, overtime, results)
+	"CastVote", -- client -> server: choice index for the next mode and map
+	"LoadoutSync", -- server -> client: loadout (slot order), ammo { id -> { magazine, reserve } }, equipped
+	"BastionEvent", -- server -> client(s): kind, ... (Last Bastion points, rounds, power-ups, downs)
 })
 
 local Net = {}

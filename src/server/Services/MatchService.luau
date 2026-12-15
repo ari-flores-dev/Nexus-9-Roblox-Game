@@ -1,11 +1,16 @@
 --!strict
--- MatchService: runs Breakthrough matches. Two teams (the Iron Dominion attack, the Brass
--- Concord defend), class choice, deploying and respawning, the three objective phases and the
--- clock, Battle Points for kills, assists, objectives and Colossus hits, the kill feed, and
--- the results screen before the next match.
+-- MatchService: the match host. It runs the loop every mode shares and hands the rules to the
+-- current mode (src/server/Modes):
+--   Vote -> Intermission -> Battle -> Ended -> Vote ...
+--   Vote: players pick the next mode and map from a few choices (closes early once everyone
+--     has voted). Then the map is built and teams are set.
+--   Intermission: a short countdown on the deploy screen (pick a class).
+--   Battle: the mode runs (objectives, scores, waves). Kills, assists, Battle Points, the kill
+--     feed, deploying and respawning are handled here for every PvP mode.
+--   Ended: the result, then the next vote.
 --
--- Clients read the match from attributes on ReplicatedStorage.MatchState (see the bottom of
--- this file for the layout) and get one-off moments through the KillFeed, MatchEvent and
+-- Clients read the match from attributes on ReplicatedStorage.MatchState (layout at the bottom
+-- of this file) and get one-off moments through the KillFeed, MatchEvent and
 -- BattlePointsChanged remotes.
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -16,43 +21,42 @@ local BattlePoints = require(ReplicatedStorage.Shared.Config.BattlePoints)
 local Classes = require(ReplicatedStorage.Shared.Config.Classes)
 local Combat = require(ReplicatedStorage.Shared.Config.Combat)
 local Match = require(ReplicatedStorage.Shared.Config.Match)
+local Modes = require(ReplicatedStorage.Shared.Config.Modes)
 local Net = require(ReplicatedStorage.Shared.Net)
-local Palette = require(ReplicatedStorage.Shared.Palette)
 local Frontline = require(script.Parent.Parent.World.Frontline)
 local Soldiers = require(script.Parent.Parent.Match.Soldiers)
+local ModeTypes = require(script.Parent.Parent.Modes.Types)
 
 type Combatant = Soldiers.Combatant
-type MatchStateName = "Intermission" | "Battle" | "Ended"
+type MatchStateName = "Vote" | "Intermission" | "Battle" | "Ended"
+type Mode = ModeTypes.Mode
 
-type ObjectiveState = {
-	def: Frontline.Objective,
-	phase: number,
-	progress: number, -- 0 to 1, the attackers' progress
-	done: boolean,
-	entry: Configuration,
-}
-
-local Tuning = Match.Breakthrough
 local TICK = 0.1
+local ENDED_SECONDS = 7 -- the result on its own before the vote opens
 
 local MatchService = {}
 
 local services: { [string]: any }
-local layout: Frontline.Layout
 local stateFolder: Folder
 local rosterFolder: Folder
 local objectivesFolder: Folder
+local voteFolder: Folder
 local teamObjects: { [string]: Team } = {}
 local combatants: { [Player]: Combatant } = {}
 local allCombatants: { [Combatant]: boolean } = {}
-local objectives: { ObjectiveState } = {}
 local rng = Random.new()
 
-local state: MatchStateName = "Intermission"
-local phase = 1
-local endsAt = 0 -- server time (workspace:GetServerTimeNow) when the attackers' clock runs out
-local overtime = false
+local state: MatchStateName = "Vote"
+local mode: Mode? = nil
+local modeId = ""
+local mapId = ""
+local endsAt = 0 -- server time (workspace:GetServerTimeNow) when the clock runs out
 local healBank: { [Combatant]: number } = {} -- HP healed toward the next HealPer50 award
+local votes: { [Player]: number } = {}
+local voteChoices: { { mode: string, map: string } } = {}
+local lastChoice: { mode: string, map: string }? = nil
+local matchToken = 0 -- bumps every match, so delayed callbacks from an old match do nothing
+local freshLoad = false -- the loaded map hasn't been played yet (the vote can reuse it)
 
 local remotes: { [string]: RemoteEvent } = {}
 
@@ -62,6 +66,10 @@ end
 
 local function ledger(): any
 	return services.StreakService.ledger
+end
+
+local function modeDef(id: string): any
+	return (Modes.Modes :: any)[id]
 end
 
 local function weaponName(id: string): string
@@ -81,6 +89,10 @@ local function syncEntry(c: Combatant)
 	c.entry:SetAttribute("Kills", c.kills)
 	c.entry:SetAttribute("Deaths", c.deaths)
 	c.entry:SetAttribute("Score", c.score)
+end
+
+function MatchService:SyncEntry(c: Combatant)
+	syncEntry(c)
 end
 
 function MatchService:CreateCombatant(
@@ -132,21 +144,64 @@ function MatchService:GetState(): MatchStateName
 	return state
 end
 
--- The objectives the attackers are working on right now (for bots).
-function MatchService:ActiveObjectives(): { { id: string, position: Vector3, progress: number } }
-	local list = {}
-	for _, o in objectives do
-		if o.phase == phase and not o.done then
-			table.insert(list, { id = o.def.id, position = o.def.position, progress = o.progress })
-		end
+function MatchService:Combatant(player: Player): Combatant?
+	return combatants[player]
+end
+
+function MatchService:Humans(): { [Player]: Combatant }
+	return combatants
+end
+
+-- True when bots should fight for this mode (PvP modes only).
+function MatchService:WantsBots(): boolean
+	return mode ~= nil and not mode.pve and state == "Battle"
+end
+
+-- Whether `team` plays the attacker's role (bots push objectives instead of holding them).
+-- Symmetric modes attack with both teams.
+function MatchService:IsAttacking(team: string): boolean
+	local m = mode
+	if m and m.isAttacking then
+		return m.isAttacking(team)
 	end
-	return list
+	return team == Match.Attackers
+end
+
+-- The objectives bots should go for right now.
+function MatchService:ActiveObjectives(): { { id: string, position: Vector3, progress: number } }
+	local m = mode
+	if m and state == "Battle" then
+		return m.activeObjectives()
+	end
+	return {}
+end
+
+-- Hooks CombatService asks about (Last Bastion overrides them) ---------------------------------
+
+function MatchService:StartingLoadout(player: Player): { string }?
+	local m = mode
+	return if m and m.startingLoadout then m.startingLoadout(player) else nil
+end
+
+function MatchService:MaxHealthFor(player: Player): number
+	local m = mode
+	return if m and m.maxHealth then m.maxHealth(player) else Combat.Soldier.maxHealth
+end
+
+function MatchService:LimitedAmmo(): boolean
+	local m = mode
+	return m ~= nil and m.pve == true
+end
+
+function MatchService:GiantDamage(attacker: Combatant?, giant: any, base: number, kind: string): number
+	local m = mode
+	return if m and m.giantDamage then m.giantDamage(attacker, giant, base, kind) else base
 end
 
 -- Battle Points ----------------------------------------------------------------------------
 
 local function award(c: Combatant?, reason: string)
-	if not c or not allCombatants[c] then
+	if not c or not allCombatants[c] or (mode and mode.pve) then
 		return
 	end
 	local balance = services.StreakService.award(ledger(), c, reason)
@@ -168,8 +223,16 @@ local function setBalance(c: Combatant, balance: number)
 end
 
 -- Called by CombatService after any hit on a Colossus.
-function MatchService:OnGiantHit(attacker: Combatant?, result: any)
-	if state ~= "Battle" or not attacker then
+function MatchService:OnGiantHit(attacker: Combatant?, result: any, giant: any, kind: string)
+	if state ~= "Battle" then
+		return
+	end
+	local m = mode
+	if m and m.onGiantHit then
+		m.onGiantHit(attacker, result, giant, kind)
+		return
+	end
+	if not attacker then
 		return
 	end
 	if result.coreShiftedTo then
@@ -184,8 +247,12 @@ end
 -- Spawning ---------------------------------------------------------------------------------
 
 function MatchService:SpawnPoint(team: string): CFrame
-	local spawns = layout.phases[phase].spawns
-	return Frontline.spawnPoint(spawns[team], rng)
+	local m = mode
+	local spawnArea = if m then m.spawnArea(team) else nil
+	if not spawnArea then
+		return CFrame.new(0, 10, 0)
+	end
+	return Frontline.spawnPoint(spawnArea, rng)
 end
 
 function MatchService:Protect(character: Model)
@@ -197,10 +264,11 @@ function MatchService:Protect(character: Model)
 	end)
 end
 
-local function spawnPlayer(player: Player)
+-- Spawns a player's soldier at `at` (or a spawn point for their team). Returns the character.
+function MatchService:SpawnPlayer(player: Player, at: CFrame?): Model?
 	local c = combatants[player]
 	if not c or state ~= "Battle" then
-		return
+		return nil
 	end
 	player:SetAttribute("Class", c.class)
 	player:SetAttribute("Faction", c.team)
@@ -216,15 +284,16 @@ local function spawnPlayer(player: Player)
 	if not ok then
 		warn(`[Nexus9] Could not spawn {player.Name}: {err}`)
 		player:SetAttribute("Deployed", false)
-		return
+		return nil
 	end
 	local character = player.Character
 	if not character or not combatants[player] then
-		return
+		return nil
 	end
-	character:PivotTo(MatchService:SpawnPoint(c.team))
-	MatchService:Protect(character)
+	character:PivotTo(at or self:SpawnPoint(c.team))
+	self:Protect(character)
 	Soldiers.register(c, character)
+	return character
 end
 
 local function onChooseClass(player: Player, classId: any)
@@ -238,29 +307,17 @@ local function onChooseClass(player: Player, classId: any)
 end
 
 local function onDeploy(player: Player)
-	if state ~= "Battle" or player:GetAttribute("Deployed") then
+	if state ~= "Battle" or player:GetAttribute("Deployed") or (mode and mode.pve) then
 		return
 	end
 	local readyAt = (player:GetAttribute("DeployReadyAt") :: number?) or 0
 	if now() + 0.25 < readyAt then
 		return
 	end
-	spawnPlayer(player)
+	MatchService:SpawnPlayer(player)
 end
 
 -- Kills ------------------------------------------------------------------------------------
-
-local function nearActiveObjective(position: Vector3): boolean
-	for _, o in objectives do
-		if o.phase == phase and not o.done then
-			local offset = position - o.def.position
-			if Vector3.new(offset.X, 0, offset.Z).Magnitude <= Tuning.defendRadius then
-				return true
-			end
-		end
-	end
-	return false
-end
 
 local function onDown(info: Soldiers.DownInfo)
 	local victim = info.soldier.combatant
@@ -272,15 +329,12 @@ local function onDown(info: Soldiers.DownInfo)
 	setBalance(victim, services.StreakService.onDeath(ledger(), victim))
 
 	local killer = info.killer
+	local m = mode
 	if state == "Battle" then
 		if killer and allCombatants[killer] then
 			killer.kills += 1
 			award(killer, "Elimination")
-			if
-				killer.team == Match.Defenders
-				and victim.team == Match.Attackers
-				and nearActiveObjective(info.position)
-			then
+			if m and m.defendBonus and m.defendBonus(killer, victim, info.position) then
 				award(killer, "ObjectiveDefend")
 			end
 		end
@@ -288,6 +342,9 @@ local function onDown(info: Soldiers.DownInfo)
 			if helper.team ~= victim.team then
 				award(helper, "Assist")
 			end
+		end
+		if m and m.onKill then
+			m.onKill(killer, victim, info)
 		end
 	end
 	remotes.KillFeed:FireAllClients(
@@ -312,161 +369,6 @@ local function onDown(info: Soldiers.DownInfo)
 		end)
 	elseif victim.bot then
 		services.BotService:OnDown(victim)
-	end
-end
-
--- Objectives -------------------------------------------------------------------------------
-
-local function phaseObjectives(index: number): { ObjectiveState }
-	local list = {}
-	for _, o in objectives do
-		if o.phase == index then
-			table.insert(list, o)
-		end
-	end
-	return list
-end
-
-local function paint(o: ObjectiveState, attackers: number, defenders: number)
-	local ring = o.def.ring
-	local pennant = o.def.pennant
-	local active = o.phase == phase and not o.done and state == "Battle"
-	local status = if o.done
-		then "Done"
-		elseif not active then "Locked"
-		elseif attackers > 0 and defenders > 0 then "Contested"
-		elseif attackers > 0 then "Attacking"
-		elseif o.progress > 0 and defenders > 0 then "Recovering"
-		else "Held"
-	o.entry:SetAttribute("Status", status)
-	o.entry:SetAttribute("Progress", o.progress)
-	o.entry:SetAttribute("AttackersIn", attackers)
-	o.entry:SetAttribute("DefendersIn", defenders)
-	ring.Transparency = if active then 0.78 else 1
-	ring.Color = if status == "Contested"
-		then Palette.Parchment
-		elseif status == "Attacking" then Palette.Dominion
-		else Palette.Concord
-	pennant.Color = Palette.Concord:Lerp(Palette.Dominion, o.progress)
-end
-
-local function inZone(o: ObjectiveState, soldier: Soldiers.Soldier): boolean
-	local offset = soldier.root.Position - o.def.position
-	return Vector3.new(offset.X, 0, offset.Z).Magnitude <= Tuning.captureRadius
-		and math.abs(offset.Y) <= Tuning.captureHeight
-end
-
-local function setClock(seconds: number)
-	endsAt = now() + seconds
-	stateFolder:SetAttribute("EndsAt", endsAt)
-end
-
-local endMatch: (winner: string) -> ()
-
-local function startPhase(index: number)
-	phase = index
-	local def = layout.phases[index]
-	stateFolder:SetAttribute("Phase", index)
-	stateFolder:SetAttribute("PhaseName", def.name)
-	stateFolder:SetAttribute("PhaseVerb", def.verb)
-	for _, o in objectives do
-		paint(o, 0, 0)
-	end
-end
-
-local function completeObjective(o: ObjectiveState, inside: { Soldiers.Soldier })
-	o.done = true
-	o.progress = 1
-	for _, soldier in inside do
-		if soldier.combatant.team == Match.Attackers then
-			award(soldier.combatant, "ObjectiveCapture")
-		end
-	end
-	paint(o, 0, 0)
-	local remaining = 0
-	for _, other in phaseObjectives(phase) do
-		if not other.done then
-			remaining += 1
-		end
-	end
-	if remaining > 0 then
-		remotes.MatchEvent:FireAllClients(
-			"Objective",
-			`{o.def.name} has fallen`,
-			`{remaining} left in this phase`
-		)
-		return
-	end
-	if phase >= #layout.phases then
-		endMatch(Match.Attackers)
-		return
-	end
-	overtime = false
-	stateFolder:SetAttribute("Overtime", false)
-	local bonus = Tuning.bonusSecondsPerPhase
-	setClock(math.max(0, endsAt - now()) + bonus)
-	startPhase(phase + 1)
-	local nextDef = layout.phases[phase]
-	remotes.MatchEvent:FireAllClients(
-		"Phase",
-		`Phase {phase}: {nextDef.name}`,
-		`+{bonus // 60}:{string.format("%02d", bonus % 60)} on the clock. Spawns move up`
-	)
-end
-
-local function tickObjectives(dt: number)
-	local captureSeconds = Tuning.phaseCaptureSeconds[phase] or 25
-	local anyAttackerProgress = false
-	for _, o in phaseObjectives(phase) do
-		if o.done then
-			continue
-		end
-		local inside: { Soldiers.Soldier } = {}
-		local attackers, defenders = 0, 0
-		for _, soldier in Soldiers.alive() do
-			if inZone(o, soldier) then
-				table.insert(inside, soldier)
-				if soldier.combatant.team == Match.Attackers then
-					attackers += 1
-				else
-					defenders += 1
-				end
-			end
-		end
-		if attackers > 0 and defenders == 0 then
-			local speed = math.min(1 + (attackers - 1) * Tuning.extraAttackerSpeed, Tuning.maxSpeedMultiplier)
-			o.progress = math.min(1, o.progress + dt / captureSeconds * speed)
-		elseif attackers == 0 and defenders > 0 then
-			o.progress = math.max(0, o.progress - dt / captureSeconds * Tuning.defenderDrainMultiplier)
-		end
-		if attackers > 0 and o.progress > 0 then
-			anyAttackerProgress = true
-		end
-		paint(o, attackers, defenders)
-		if o.progress >= 1 then
-			completeObjective(o, inside)
-			if state ~= "Battle" then
-				return
-			end
-		end
-	end
-
-	-- The clock: when it runs out the defenders win, unless attackers are still on a point
-	-- they have started, which gives overtime until they are cleared off it.
-	if now() >= endsAt then
-		if anyAttackerProgress then
-			if not overtime then
-				overtime = true
-				stateFolder:SetAttribute("Overtime", true)
-				remotes.MatchEvent:FireAllClients(
-					"Overtime",
-					"Overtime",
-					"Clear the attackers off the objective!"
-				)
-			end
-		else
-			endMatch(Match.Defenders)
-		end
 	end
 end
 
@@ -499,12 +401,45 @@ local function tickOfficers(dt: number)
 	end
 end
 
--- Match flow -------------------------------------------------------------------------------
+-- The host each mode gets -----------------------------------------------------------------
 
 local function setState(newState: MatchStateName)
 	state = newState
 	stateFolder:SetAttribute("State", newState)
 end
+
+local function setClock(seconds: number)
+	endsAt = now() + seconds
+	stateFolder:SetAttribute("EndsAt", endsAt)
+end
+
+local endMatch: (winner: string, title: string?, subtitle: string?) -> ()
+
+local host: ModeTypes.Host = {
+	services = (nil :: any) :: { [string]: any },
+	state = (nil :: any) :: Folder,
+	objectives = (nil :: any) :: Folder,
+	map = nil :: any,
+	award = function(c: Combatant?, reason: string)
+		award(c, reason)
+	end,
+	setClock = setClock,
+	clockLeft = function(): number
+		return endsAt - now()
+	end,
+	endMatch = function(winner: string, title: string?, subtitle: string?)
+		endMatch(winner, title, subtitle)
+	end,
+	event = function(kind: string, title: string, subtitle: string)
+		remotes.MatchEvent:FireAllClients(kind, title, subtitle)
+	end,
+	inBattle = function(): boolean
+		return state == "Battle"
+	end,
+	now = now,
+}
+
+-- Match flow -------------------------------------------------------------------------------
 
 local function clearField()
 	for player in combatants do
@@ -517,13 +452,7 @@ local function clearField()
 	end
 	services.BotService:Clear()
 	services.GiantService:SetWild(false)
-end
-
-local function resetObjectives()
-	for _, o in objectives do
-		o.progress = 0
-		o.done = false
-	end
+	services.GiantService:ClearAll()
 end
 
 local function resetStats()
@@ -536,60 +465,301 @@ local function resetStats()
 	end
 end
 
-endMatch = function(winner: string)
+local beginVote: () -> ()
+
+endMatch = function(winner: string, title: string?, subtitle: string?)
 	if state ~= "Battle" then
 		return
 	end
 	setState("Ended")
-	overtime = false
 	stateFolder:SetAttribute("Overtime", false)
 	stateFolder:SetAttribute("Winner", winner)
-	stateFolder:SetAttribute("EndsAt", now() + Match.postMatchSeconds)
+	stateFolder:SetAttribute("ResultTitle", title or "")
+	stateFolder:SetAttribute("ResultSubtitle", subtitle or "")
+	stateFolder:SetAttribute("EndsAt", now() + ENDED_SECONDS)
 	local faction = (Match.Factions :: any)[winner]
-	local how = if winner == Match.Attackers then "broke through to the Grand Boiler" else "held Nexus 9"
-	remotes.MatchEvent:FireAllClients("End", `{faction.displayName} win`, `The {faction.shortName} {how}`)
+	remotes.MatchEvent:FireAllClients(
+		"End",
+		title or (if faction then `{faction.displayName} win` else "Draw"),
+		subtitle or ""
+	)
 	services.GiantService:SetWild(false)
-	task.delay(Match.postMatchSeconds, function()
-		clearField()
-		MatchService:BeginIntermission()
+	local m = mode
+	if m and m.stop then
+		m.stop()
+	end
+	local token = matchToken
+	task.delay(ENDED_SECONDS, function()
+		if matchToken == token then
+			beginVote()
+		end
 	end)
 end
 
-function MatchService:BeginIntermission()
-	resetObjectives()
+-- Puts every player on a team for the new mode: everyone together for Last Bastion,
+-- otherwise alternating to keep the teams even.
+local function assignTeams()
+	local pve = mode ~= nil and mode.pve == true
+	local list = {}
+	for player in combatants do
+		table.insert(list, player)
+	end
+	table.sort(list, function(a, b)
+		return a.UserId < b.UserId
+	end)
+	local flip = rng:NextNumber() < 0.5
+	for i, player in list do
+		local c = combatants[player]
+		local team = if pve
+			then Match.Defenders
+			elseif (i % 2 == 0) ~= flip then Match.Attackers
+			else Match.Defenders
+		c.team = team
+		player.Team = teamObjects[team]
+		player:SetAttribute("Faction", team)
+		syncEntry(c)
+	end
+end
+
+local function loadMatch(newMode: string, newMap: string)
+	matchToken += 1
+	clearField()
+	local m = mode
+	if m and m.stop then
+		m.stop()
+	end
+	mode = nil
+	objectivesFolder:ClearAllChildren()
+	for _, name in
+		{
+			"Phase",
+			"PhaseName",
+			"PhaseVerb",
+			"PhaseCount",
+			"Headline",
+			"ScoreTarget",
+			"Winner",
+			"ResultTitle",
+			"ResultSubtitle",
+		}
+	do
+		stateFolder:SetAttribute(name, nil)
+	end
+	for faction in Match.Factions do
+		stateFolder:SetAttribute(`Score_{faction}`, nil)
+	end
+	stateFolder:SetAttribute("Overtime", false)
+
+	modeId, mapId = newMode, newMap
+	local map = services.WorldService:Load(newMap, newMode)
+	host.map = map
+	local def = modeDef(newMode)
+	local mapDef = (Modes.Maps :: any)[newMap]
+	stateFolder:SetAttribute("Mode", newMode)
+	stateFolder:SetAttribute("ModeName", def.displayName)
+	stateFolder:SetAttribute("MapName", if mapDef then mapDef.displayName else newMap)
+	stateFolder:SetAttribute("Symmetric", def.symmetric == true)
+	stateFolder:SetAttribute("Pve", def.pve == true)
+	stateFolder:SetAttribute("OverviewCenter", map.overview.center)
+	stateFolder:SetAttribute("OverviewRadius", map.overview.radius)
+	stateFolder:SetAttribute("OverviewHeight", map.overview.height)
+
+	local factory = require(script.Parent.Parent.Modes:FindFirstChild(newMode) :: ModuleScript) :: any
+	mode = factory(host)
+	assignTeams()
 	resetStats()
-	startPhase(1)
+	local current = mode :: Mode
+	if current.setup then
+		current.setup()
+	end
+	freshLoad = true
+end
+
+function MatchService:BeginIntermission()
 	setState("Intermission")
 	stateFolder:SetAttribute("Winner", "")
 	stateFolder:SetAttribute("EndsAt", now() + Match.preMatchSeconds)
+	local token = matchToken
 	task.delay(Match.preMatchSeconds, function()
-		MatchService:BeginBattle()
+		if matchToken == token then
+			MatchService:BeginBattle()
+		end
 	end)
 end
 
 function MatchService:BeginBattle()
-	if state ~= "Intermission" then
+	local m = mode
+	if state ~= "Intermission" or not m then
 		return
 	end
 	setState("Battle")
-	startPhase(1)
-	setClock(Tuning.startSeconds)
-	services.GiantService:SetWild(true, 0)
-	services.BotService:Reconcile()
-	local def = layout.phases[1]
-	remotes.MatchEvent:FireAllClients(
-		"Phase",
-		`Phase 1: {def.name}`,
-		"Breakthrough. The Dominion attack, the Concord defend"
-	)
-	for player in combatants do
-		task.spawn(spawnPlayer, player)
+	freshLoad = false
+	m.begin()
+	if not m.pve then
+		services.GiantService:SetWild(true, 0)
+		services.BotService:Reconcile()
+		for player in combatants do
+			task.spawn(function()
+				MatchService:SpawnPlayer(player)
+			end)
+		end
+	end
+end
+
+-- The vote -----------------------------------------------------------------------------------
+
+local function pickChoices(): { { mode: string, map: string } }
+	local pvp: { { mode: string, map: string } } = {}
+	local pve: { { mode: string, map: string } } = {}
+	for _, id in Modes.Order do
+		local def = modeDef(id)
+		for _, map in def.maps do
+			local choice = { mode = id, map = map }
+			table.insert(if def.pve then pve else pvp, choice)
+		end
+	end
+	-- Shuffle, then take PvP choices that differ from the last match, plus one Last Bastion.
+	for i = #pvp, 2, -1 do
+		local j = rng:NextInteger(1, i)
+		pvp[i], pvp[j] = pvp[j], pvp[i]
+	end
+	local list = {}
+	local seenModes: { [string]: boolean } = {}
+	local wanted = Modes.voteChoices - (if #pve > 0 then 1 else 0)
+	for pass = 1, 2 do
+		for _, choice in pvp do
+			if #list >= wanted then
+				break
+			end
+			local repeatOfLast = lastChoice ~= nil
+				and lastChoice.mode == choice.mode
+				and lastChoice.map == choice.map
+			if table.find(list, choice) or repeatOfLast then
+				continue
+			end
+			-- First pass: one choice per mode, so the vote offers variety.
+			if pass == 1 and seenModes[choice.mode] then
+				continue
+			end
+			seenModes[choice.mode] = true
+			table.insert(list, choice)
+		end
+	end
+	if #pve > 0 then
+		table.insert(list, pve[rng:NextInteger(1, #pve)])
+	end
+	return list
+end
+
+local function tally(): { number }
+	local counts = {}
+	for i = 1, #voteChoices do
+		counts[i] = 0
+	end
+	for _, index in votes do
+		if counts[index] then
+			counts[index] += 1
+		end
+	end
+	for i, option in voteFolder:GetChildren() do
+		local index = option:GetAttribute("Index") :: number
+		option:SetAttribute("Votes", counts[index] or 0)
+		local _ = i
+	end
+	return counts
+end
+
+local function closeVote()
+	if state ~= "Vote" then
+		return
+	end
+	local counts = tally()
+	local best = 0
+	local winners: { number } = {}
+	for i, count in counts do
+		if count > best then
+			best = count
+			winners = { i }
+		elseif count == best then
+			table.insert(winners, i)
+		end
+	end
+	local choice: { mode: string, map: string }
+	if best == 0 and lastChoice == nil then
+		choice = { mode = Modes.First.mode, map = Modes.First.map }
+	else
+		choice = voteChoices[winners[rng:NextInteger(1, #winners)]]
+	end
+	lastChoice = choice
+	voteFolder:ClearAllChildren()
+	table.clear(votes)
+	if not (freshLoad and choice.mode == modeId and choice.map == mapId) then
+		loadMatch(choice.mode, choice.map)
+	end
+	MatchService:BeginIntermission()
+end
+
+beginVote = function()
+	clearField()
+	matchToken += 1
+	setState("Vote")
+	voteChoices = pickChoices()
+	table.clear(votes)
+	voteFolder:ClearAllChildren()
+	for i, choice in voteChoices do
+		local def = modeDef(choice.mode)
+		local mapDef = (Modes.Maps :: any)[choice.map]
+		local option = Instance.new("Configuration")
+		option.Name = `Option{i}`
+		option:SetAttribute("Index", i)
+		option:SetAttribute("Mode", choice.mode)
+		option:SetAttribute("Map", choice.map)
+		option:SetAttribute("ModeName", def.displayName)
+		option:SetAttribute("MapName", if mapDef then mapDef.displayName else choice.map)
+		option:SetAttribute("Blurb", def.blurb)
+		option:SetAttribute("Pve", def.pve == true)
+		option:SetAttribute("Votes", 0)
+		option.Parent = voteFolder
+	end
+	setClock(Modes.voteSeconds)
+	local token = matchToken
+	task.delay(Modes.voteSeconds, function()
+		if matchToken == token then
+			closeVote()
+		end
+	end)
+end
+
+local function onCastVote(player: Player, index: any)
+	if state ~= "Vote" or typeof(index) ~= "number" or not voteChoices[index] then
+		return
+	end
+	votes[player] = index
+	player:SetAttribute("VotedFor", index)
+	tally()
+	-- Everyone has voted: close it now.
+	local everyone = true
+	for other in combatants do
+		if not votes[other] then
+			everyone = false
+		end
+	end
+	if everyone then
+		local token = matchToken
+		task.delay(1, function()
+			if matchToken == token then
+				closeVote()
+			end
+		end)
 	end
 end
 
 -- Players ----------------------------------------------------------------------------------
 
 local function pickTeam(): string
+	if mode and mode.pve then
+		return Match.Defenders
+	end
 	local attackers = MatchService:CountHumans(Match.Attackers)
 	local defenders = MatchService:CountHumans(Match.Defenders)
 	if attackers == defenders then
@@ -609,7 +779,11 @@ local function onPlayerAdded(player: Player)
 	player:SetAttribute("BattlePoints", 0)
 	player:SetAttribute("Deployed", false)
 	player:SetAttribute("DeployReadyAt", 0)
-	if state == "Battle" then
+	local m = mode
+	if m and m.playerAdded then
+		m.playerAdded(player, c)
+	end
+	if state == "Battle" and m and not m.pve then
 		services.BotService:Reconcile()
 	end
 end
@@ -617,10 +791,15 @@ end
 local function onPlayerRemoving(player: Player)
 	local c = combatants[player]
 	combatants[player] = nil
+	votes[player] = nil
+	local m = mode
+	if m and m.playerRemoving then
+		m.playerRemoving(player)
+	end
 	if c then
 		MatchService:RemoveCombatant(c)
 	end
-	if state == "Battle" then
+	if state == "Battle" and m and not m.pve then
 		task.defer(function()
 			services.BotService:Reconcile()
 		end)
@@ -645,45 +824,46 @@ function MatchService:Init(all: { [string]: any })
 	end
 
 	-- ReplicatedStorage.MatchState
-	--   attributes: State, Phase, PhaseName, PhaseVerb, EndsAt, Overtime, Winner,
-	--               Attackers, Defenders, PhaseCount
-	--   Objectives/<id>: Name, Phase, Position, Progress, Status, AttackersIn, DefendersIn
+	--   attributes: State (Vote | Intermission | Battle | Ended), EndsAt, Mode, ModeName, MapName,
+	--     Symmetric, Pve, Attackers, Defenders, Overtime, Winner, ResultTitle, ResultSubtitle,
+	--     Headline (the mode's status line), Score_<faction>, ScoreTarget,
+	--     Phase, PhaseName, PhaseVerb, PhaseCount (Breakthrough),
+	--     OverviewCenter, OverviewRadius, OverviewHeight (deploy screen camera)
+	--   Objectives/<id>: Name, Letter, Kind, Position, Progress, Status, Shown (badge), Active
+	--     (world marker), AttackersIn, DefendersIn
 	--   Roster/<entry>: Name, Team, Class, Kills, Deaths, Score, IsBot, UserId
+	--   Vote/<option>: Index, Mode, Map, ModeName, MapName, Blurb, Pve, Votes
+	--   Bastion (Last Bastion only, see Modes/Bastion)
 	stateFolder = Instance.new("Folder")
 	stateFolder.Name = "MatchState"
 	stateFolder:SetAttribute("Attackers", Match.Attackers)
 	stateFolder:SetAttribute("Defenders", Match.Defenders)
+	stateFolder:SetAttribute("State", "Vote")
 	rosterFolder = Instance.new("Folder")
 	rosterFolder.Name = "Roster"
 	rosterFolder.Parent = stateFolder
 	objectivesFolder = Instance.new("Folder")
 	objectivesFolder.Name = "Objectives"
 	objectivesFolder.Parent = stateFolder
+	voteFolder = Instance.new("Folder")
+	voteFolder.Name = "Vote"
+	voteFolder.Parent = stateFolder
 	stateFolder.Parent = ReplicatedStorage
 
 	for _, name in { "BattlePointsChanged", "KillFeed", "MatchEvent" } do
 		remotes[name] = Net.event(name)
 	end
 	Soldiers.onDown = onDown
+
+	host.services = services
+	host.state = stateFolder
+	host.objectives = objectivesFolder
 end
 
 function MatchService:Start()
-	layout = services.WorldService.frontline
-	stateFolder:SetAttribute("PhaseCount", #layout.phases)
-	for index, phaseDef in layout.phases do
-		for _, def in phaseDef.objectives do
-			local entry = Instance.new("Configuration")
-			entry.Name = def.id
-			entry:SetAttribute("Name", def.name)
-			entry:SetAttribute("Phase", index)
-			entry:SetAttribute("Position", def.position)
-			entry.Parent = objectivesFolder
-			table.insert(objectives, { def = def, phase = index, progress = 0, done = false, entry = entry })
-		end
-	end
-
 	Net.event("ChooseClass").OnServerEvent:Connect(onChooseClass)
 	Net.event("Deploy").OnServerEvent:Connect(onDeploy)
+	Net.event("CastVote").OnServerEvent:Connect(onCastVote)
 	Players.PlayerAdded:Connect(onPlayerAdded)
 	Players.PlayerRemoving:Connect(onPlayerRemoving)
 	for _, player in Players:GetPlayers() do
@@ -693,21 +873,27 @@ function MatchService:Start()
 		onPlayerAdded(player)
 	end
 
-	self:BeginIntermission()
+	-- Build the first match's map right away so the vote has something behind it, then vote.
+	loadMatch(Modes.First.mode, Modes.First.map)
+	beginVote()
 
 	local acc = 0
 	local officerAcc = 0
 	RunService.Heartbeat:Connect(function(dt: number)
-		if state ~= "Battle" then
+		local m = mode
+		if state ~= "Battle" or not m then
 			return
+		end
+		if m.step then
+			m.step(dt)
 		end
 		acc += dt
 		officerAcc += dt
 		if acc >= TICK then
-			tickObjectives(acc)
+			m.tick(acc)
 			acc = 0
 		end
-		if officerAcc >= 0.5 then
+		if officerAcc >= 0.5 and not m.pve then
 			tickOfficers(officerAcc)
 			officerAcc = 0
 		end

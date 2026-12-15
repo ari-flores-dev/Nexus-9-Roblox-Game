@@ -31,6 +31,8 @@ type ShooterState = {
 	equipped: string,
 	ammo: { [string]: Ammo },
 	lastMelee: number,
+	downed: boolean, -- Last Bastion last stand: only the Kestrel Pistol works
+	downedAmmo: Ammo?, -- the last-stand pistol's own ammo when it isn't in the loadout
 }
 
 type Pike = {
@@ -50,11 +52,12 @@ local match: any
 local hitConfirmed: RemoteEvent
 local shotFired: RemoteEvent
 local ammoSync: RemoteEvent
+local loadoutSync: RemoteEvent
 
 local function classOf(player: Player): any
 	local id = player:GetAttribute("Class")
 	return (Classes.ById :: any)[if typeof(id) == "string" then id else Classes.Default]
-		or Classes.ById[Classes.Default]
+		or (Classes.ById :: any)[Classes.Default]
 end
 
 -- Blast Pike reserve for a class (Grenadiers carry more).
@@ -62,19 +65,44 @@ local function pikeReserve(class: any): number
 	return class.pikeReserve or Pikes.reserve
 end
 
+local function limitedAmmo(): boolean
+	return match ~= nil and match:LimitedAmmo()
+end
+
+-- Full ammo for one weapon. In Last Bastion guns carry `pveReserve` spare rounds; in PvP
+-- the spare ammo is unlimited (Blast Pikes always count).
+local function fullAmmo(id: string, class: any): Ammo
+	local weapon = Weapons[id]
+	local reserve: number
+	if weapon.kind == "Pike" then
+		reserve = pikeReserve(class)
+	elseif weapon.kind == "Gun" and limitedAmmo() then
+		reserve = weapon.pveReserve or 60
+	else
+		reserve = weapon.reserve or math.huge
+	end
+	return { magazine = weapon.magazine or 0, reserve = reserve, lastShot = 0, reloadUntil = 0 }
+end
+
 local function freshState(player: Player): ShooterState
 	local class = classOf(player)
-	local ammo = {}
-	for _, id in class.loadout do
-		local weapon = Weapons[id]
-		ammo[id] = {
-			magazine = weapon.magazine or 0,
-			reserve = if id == "BlastPikes" then pikeReserve(class) else weapon.reserve or math.huge,
-			lastShot = 0,
-			reloadUntil = 0,
-		}
+	local loadout: { string } = table.clone(class.loadout)
+	local custom = match and match:StartingLoadout(player)
+	if custom then
+		loadout = table.clone(custom)
 	end
-	return { loadout = class.loadout, equipped = class.loadout[1], ammo = ammo, lastMelee = 0 }
+	local ammo: { [string]: Ammo } = {}
+	for _, id in loadout do
+		ammo[id] = fullAmmo(id, class)
+	end
+	return {
+		loadout = loadout,
+		equipped = loadout[1],
+		ammo = ammo,
+		lastMelee = 0,
+		downed = false,
+		downedAmmo = nil,
+	}
 end
 
 local function stateOf(player: Player): ShooterState
@@ -84,6 +112,52 @@ local function stateOf(player: Player): ShooterState
 		states[player] = state
 	end
 	return state
+end
+
+-- The ammo a shot or reload uses: the last-stand pistol has its own when it isn't carried.
+local function ammoFor(state: ShooterState, weaponId: string): Ammo?
+	if state.downed and weaponId == "KestrelPistol" and not state.ammo.KestrelPistol then
+		return state.downedAmmo
+	end
+	return state.ammo[weaponId]
+end
+
+-- Tells the client its loadout and ammo (-1 reserve means unlimited).
+local function sendLoadout(player: Player)
+	local state = states[player]
+	if not state or not loadoutSync then
+		return
+	end
+	local ammo = {}
+	for id, entry in state.ammo do
+		ammo[id] = { entry.magazine, if entry.reserve == math.huge then -1 else entry.reserve }
+	end
+	local spare = state.downedAmmo
+	if state.downed and spare then
+		ammo.KestrelPistol = { spare.magazine, spare.reserve }
+	end
+	loadoutSync:FireClient(player, state.loadout, ammo, state.equipped)
+end
+
+local function regear(player: Player)
+	local state = states[player]
+	local character = player.Character
+	if not state or not character then
+		return
+	end
+	local list = table.clone(state.loadout)
+	if state.downed and not table.find(list, "KestrelPistol") then
+		table.insert(list, 1, "KestrelPistol")
+	end
+	Gear.equip(character, list)
+	local faction = player:GetAttribute("Faction")
+	if typeof(faction) == "string" then
+		Gear.uniform(character, faction)
+	end
+	local loadout = character:FindFirstChild("Loadout")
+	if loadout then
+		Gear.show(loadout, state.equipped)
+	end
 end
 
 local function combatantOf(character: Model?): Soldiers.Combatant?
@@ -153,7 +227,8 @@ local function giantCode(result: any): string?
 	return result.zone
 end
 
--- Damages a Colossus and lets MatchService credit core breaks and kills.
+-- Damages a Colossus and lets MatchService credit core breaks and kills. The mode may scale
+-- the damage (Last Bastion tonics and power-ups).
 local function hitGiant(
 	giant: any,
 	attacker: Soldiers.Combatant?,
@@ -161,9 +236,12 @@ local function hitGiant(
 	base: number,
 	kind: CombatMath.DamageKind
 ): any
+	if match then
+		base = match:GiantDamage(attacker, giant, base, kind)
+	end
 	local result = giants:Damage(giant, part, base, kind)
 	if result and match then
-		match:OnGiantHit(attacker, result)
+		match:OnGiantHit(attacker, result, giant, kind)
 	end
 	return result
 end
@@ -229,7 +307,14 @@ end
 
 local function onEquip(player: Player, weaponId: any)
 	local state = stateOf(player)
-	if typeof(weaponId) ~= "string" or not table.find(state.loadout, weaponId) then
+	if typeof(weaponId) ~= "string" then
+		return
+	end
+	if state.downed then
+		if weaponId ~= "KestrelPistol" then
+			return
+		end
+	elseif not table.find(state.loadout, weaponId) then
 		return
 	end
 	state.equipped = weaponId
@@ -240,14 +325,23 @@ local function onEquip(player: Player, weaponId: any)
 	end
 end
 
-local function canShoot(state: ShooterState, weaponId: string, weapon: any): Ammo?
-	local ammo = state.ammo[weaponId]
+local function fireRateOf(player: Player?): number
+	local value = if player then player:GetAttribute("FireRateMult") else nil
+	return if typeof(value) == "number" then math.clamp(value, 0.3, 1) else 1
+end
+
+local function canShoot(state: ShooterState, weaponId: string, weapon: any, player: Player?): Ammo?
+	local ammo = ammoFor(state, weaponId)
 	local now = os.clock()
 	if state.equipped ~= weaponId or not ammo then
 		return nil
 	end
+	if state.downed and weaponId ~= "KestrelPistol" then
+		return nil
+	end
 	-- Allow a little jitter in client timing, but no faster than the weapon can fire.
-	if now < ammo.reloadUntil or now - ammo.lastShot < weapon.fireInterval * 0.75 or ammo.magazine <= 0 then
+	local interval = weapon.fireInterval * fireRateOf(player)
+	if now < ammo.reloadUntil or now - ammo.lastShot < interval * 0.75 or ammo.magazine <= 0 then
 		return nil
 	end
 	ammo.magazine -= 1
@@ -345,7 +439,7 @@ local function onFire(player: Player, weaponId: any, origin: any, direction: any
 	if (origin - head.Position).Magnitude > MAX_ORIGIN_OFFSET then
 		return
 	end
-	if not canShoot(stateOf(player), weaponId, weapon) then
+	if not canShoot(stateOf(player), weaponId, weapon, player) then
 		return
 	end
 	local code, total, where = resolveShot(character, weaponId, weapon, origin, directions, player)
@@ -357,7 +451,7 @@ end
 local function onReload(player: Player, weaponId: any)
 	local weapon = if typeof(weaponId) == "string" then Weapons[weaponId] else nil
 	local state = stateOf(player)
-	local ammo = if weapon then state.ammo[weaponId] else nil
+	local ammo = if weapon then ammoFor(state, weaponId) else nil
 	if not weapon or not ammo or not weapon.magazine then
 		return
 	end
@@ -365,8 +459,10 @@ local function onReload(player: Player, weaponId: any)
 	if now < ammo.reloadUntil or ammo.magazine >= weapon.magazine or ammo.reserve <= 0 then
 		return
 	end
+	local speed = player:GetAttribute("ReloadMult")
+	local multiplier = if typeof(speed) == "number" then math.clamp(speed, 0.3, 1) else 1
 	-- The client shows the full reload; the server accepts shots slightly early for latency.
-	ammo.reloadUntil = now + weapon.reloadSeconds * 0.85
+	ammo.reloadUntil = now + weapon.reloadSeconds * multiplier * 0.85
 	local take = math.min(weapon.magazine - ammo.magazine, ammo.reserve)
 	ammo.magazine += take
 	ammo.reserve -= take
@@ -493,7 +589,7 @@ local function onFirePike(player: Player, origin: any, direction: any)
 	if not character or not root or (origin - root.Position).Magnitude > MAX_ORIGIN_OFFSET then
 		return
 	end
-	if not canShoot(stateOf(player), "BlastPikes", Pikes) then
+	if not canShoot(stateOf(player), "BlastPikes", Pikes, player) then
 		return
 	end
 	local unit = (direction :: Vector3).Unit
@@ -646,29 +742,149 @@ end
 local function setupCharacter(player: Player, character: Model)
 	local state = freshState(player)
 	states[player] = state
+	sendLoadout(player)
 	local humanoid = character:WaitForChild("Humanoid", 10)
 	if not humanoid or not humanoid:IsA("Humanoid") then
 		return
 	end
-	humanoid.MaxHealth = Combat.Soldier.maxHealth
-	humanoid.Health = Combat.Soldier.maxHealth
+	local maxHealth = if match then match:MaxHealthFor(player) else Combat.Soldier.maxHealth
+	humanoid.MaxHealth = maxHealth
+	humanoid.Health = maxHealth
 	humanoid.WalkSpeed = Combat.Soldier.walkSpeed
 	-- Avatar parts can be swapped while the appearance loads, so gear up after it finishes.
 	local waited = 0
 	while not player:HasAppearanceLoaded() and waited < 5 do
 		waited += task.wait(0.1)
 	end
-	if character.Parent then
-		Gear.equip(character, state.loadout)
-		local faction = player:GetAttribute("Faction")
-		if typeof(faction) == "string" then
-			Gear.uniform(character, faction)
+	if character.Parent and player.Character == character then
+		regear(player)
+	end
+end
+
+-- Loadout changes (Last Bastion) ---------------------------------------------------------------
+
+function CombatService:Loadout(player: Player): { string }
+	return stateOf(player).loadout
+end
+
+function CombatService:Equipped(player: Player): string
+	return stateOf(player).equipped
+end
+
+function CombatService:HasWeapon(player: Player, weaponId: string): boolean
+	return table.find(stateOf(player).loadout, weaponId) ~= nil
+end
+
+-- Gives a weapon. A gun you already carry just gets full ammo. With the gun slots full, the
+-- gun in your hands is swapped out (or the first gun if you hold something else). Returns the
+-- id it replaced, if any.
+function CombatService:GiveWeapon(player: Player, weaponId: string, maxGuns: number): string?
+	local state = stateOf(player)
+	local weapon = Weapons[weaponId]
+	if not weapon then
+		return nil
+	end
+	local class = classOf(player)
+	if table.find(state.loadout, weaponId) then
+		state.ammo[weaponId] = fullAmmo(weaponId, class)
+		sendLoadout(player)
+		return nil
+	end
+	local replaced: string? = nil
+	if weapon.kind == "Gun" then
+		local guns = {}
+		for _, id in state.loadout do
+			if Weapons[id].kind == "Gun" then
+				table.insert(guns, id)
+			end
 		end
-		local loadout = character:FindFirstChild("Loadout")
-		if loadout then
-			Gear.show(loadout, stateOf(player).equipped)
+		if #guns >= maxGuns then
+			replaced = if table.find(guns, state.equipped) then state.equipped else guns[1]
 		end
 	end
+	if replaced then
+		local index = table.find(state.loadout, replaced) :: number
+		state.loadout[index] = weaponId
+		state.ammo[replaced] = nil
+	else
+		-- Guns go before the Blast Pikes and sabres; pikes go before the sabres.
+		local insertAt = #state.loadout + 1
+		for i, id in state.loadout do
+			local kind: string = Weapons[id].kind
+			local newKind: string = weapon.kind
+			local goesFirst = if newKind == "Gun" then kind ~= "Gun" else kind == "Blade"
+			if goesFirst then
+				insertAt = i
+				break
+			end
+		end
+		table.insert(state.loadout, insertAt, weaponId)
+	end
+	state.ammo[weaponId] = fullAmmo(weaponId, class)
+	state.equipped = weaponId
+	regear(player)
+	sendLoadout(player)
+	return replaced
+end
+
+-- Takes a weapon away (it goes into the Aether Forge). Returns false if you don't carry it.
+function CombatService:TakeWeapon(player: Player, weaponId: string): boolean
+	local state = stateOf(player)
+	local index = table.find(state.loadout, weaponId)
+	if not index then
+		return false
+	end
+	table.remove(state.loadout, index)
+	state.ammo[weaponId] = nil
+	if state.equipped == weaponId then
+		state.equipped = state.loadout[1] or "RigSabres"
+	end
+	regear(player)
+	sendLoadout(player)
+	return true
+end
+
+-- Fills the reserve (and magazine) of every weapon, or just `weaponId`.
+function CombatService:RefillAmmo(player: Player, weaponId: string?)
+	local state = stateOf(player)
+	local class = classOf(player)
+	for id in state.ammo do
+		if weaponId == nil or id == weaponId then
+			state.ammo[id] = fullAmmo(id, class)
+		end
+	end
+	sendLoadout(player)
+end
+
+-- True when a weapon is missing ammo (wall buys only sell ammo you can use).
+function CombatService:NeedsAmmo(player: Player, weaponId: string): boolean
+	local state = stateOf(player)
+	local ammo = state.ammo[weaponId]
+	local full = fullAmmo(weaponId, classOf(player))
+	return ammo ~= nil and (ammo.reserve < full.reserve or ammo.magazine < full.magazine)
+end
+
+-- Last stand: the Kestrel Pistol comes out (with its own ammo if you sold it) and nothing
+-- else works. Reviving puts your weapon back.
+function CombatService:SetDowned(player: Player, downed: boolean)
+	local state = stateOf(player)
+	if state.downed == downed then
+		return
+	end
+	state.downed = downed
+	if downed then
+		state.downedAmmo = if state.ammo.KestrelPistol
+			then nil
+			else fullAmmo("KestrelPistol", classOf(player))
+		state.equipped = "KestrelPistol"
+	else
+		state.downedAmmo = nil
+		if not table.find(state.loadout, state.equipped) then
+			state.equipped = state.loadout[1] or "RigSabres"
+		end
+	end
+	regear(player)
+	sendLoadout(player)
 end
 
 local function onPlayer(player: Player)
@@ -746,6 +962,7 @@ function CombatService:Init(services: { [string]: any })
 	hitConfirmed = Net.event("HitConfirmed")
 	shotFired = Net.event("ShotFired")
 	ammoSync = Net.event("AmmoSync")
+	loadoutSync = Net.event("LoadoutSync")
 end
 
 function CombatService:Start()

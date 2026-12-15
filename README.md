@@ -14,6 +14,42 @@ Design doc: see [docs/DESIGN.md](docs/DESIGN.md). Art direction: [docs/ART_DIREC
 3. Run `rojo serve`, open Roblox Studio, and connect with the Rojo plugin.
    To build a place file instead: `rojo build -o Nexus9.rbxl`.
 
+## Modes and maps
+
+Between matches everyone votes on the next mode and map (four cards, keys 1 to 4). The server
+starts on Last Bastion in Emberwall behind the first vote.
+
+| Mode | How it plays | Maps |
+| --- | --- | --- |
+| Breakthrough | Attackers take objectives phase by phase; defenders hold | Rail Yards |
+| Payload | Attackers escort the Boiler Wagon through checkpoints; defenders stop it | Rail Yards, Stonegate Garrison |
+| King of the Hill | Hold the hill to score; it moves every so often | Rail Yards, Stonegate Garrison |
+| Team Deathmatch | First team to the kill target | Rail Yards, Stonegate Garrison |
+| Last Bastion | Co-op survival against endless rounds of giants (below) | Emberwall |
+
+Modes live in `src/server/Modes` (one module each, run by `MatchService`); maps in
+`src/server/Maps`. Mode and map names and the vote are in `src/shared/Config/Modes.luau`.
+
+### Last Bastion
+
+Everyone starts in Lantern Square with 500 points, a Kestrel Pistol and the Rig Sabres. Giants
+come out of the forest, tear the planks off the breaches in the town wall and hunt you through
+the streets. Hits, kills and rebuilding planks (G at a breach) earn points. Spend them (G) on:
+
+- **Gates** into the five other districts (each opens more breaches, and the wards over the walls)
+- **Wall-buys**: WW1-style guns on the walls, or ammo for one you carry
+- **Boiler Power**: the lever in the Old Keep. Until someone throws it, your Skyhook Rig is
+  unpowered and most tonics stay dark
+- **Tonics** (perks): Ironhide (more health), Quickhand (reload), Hammerfall (fire rate and
+  damage), Second Wind (revive; alone, get back up yourself), Fleetfoot (sprint), Bellows (Steam)
+- **The Aether Forge** (Old Keep): upgrades the gun in your hands
+- **The Fortune Crate** (Chapel Close): a random gun
+
+A Ravager (a fast boss that vaults the wall) joins every 8th round and the 50 m Warden every
+30th. Kills sometimes drop power-ups: Full Munitions, Deathblow, Double Pay, Firestorm and
+Mason's Mark. A lethal hit puts you in last stand with your pistol; a teammate holds G to revive
+you, or you bleed out and return next round. All numbers are in `src/shared/Config/Bastion.luau`.
+
 ## Playtest a Breakthrough match
 
 The map, objectives, gear and the Colossus are built by code when the game starts, so the
@@ -67,10 +103,12 @@ Every class also carries the Kestrel Pistol (2), Blast Pikes (3) and Rig Sabres 
 | Sabre slash | F from any weapon, or left click with the sabres out (much harder at speed; 5x on the Boiler Core) |
 | Reload / swap shoulder | R / middle mouse |
 | Scoreboard | Tab (hold) |
+| Use a station, rebuild, revive (Last Bastion) | G |
 | Free the cursor / hide help | Left Alt / H |
 
 Gamepad: sticks, RT fire, LT aim, L3 sprint, B crouch / slide, LB / RB hooks, A jump and boost,
-X reload, Y switch weapon, R3 sabre slash, D-pad right swaps shoulder, Back for the scoreboard.
+X reload, Y switch weapon, R3 sabre slash, D-pad right swaps shoulder, D-pad up uses
+stations in Last Bastion, Back for the scoreboard.
 On the deploy screen the D-pad picks a class and A deploys.
 
 ## Layout
@@ -86,6 +124,9 @@ On the deploy screen the D-pad picks a class and A deploys.
 | `assets/animations` | ServerStorage.NexusAnimations | First-pass R15 KeyframeSequences to upload (see docs/ANIMATIONS.md) |
 | `tools/animations` | (not synced) | Python script that generates those animations |
 | `src/server/Giants` | ServerScriptService.Server.Giants | The Colossus model and its AI |
+| `src/server/Modes` | ServerScriptService.Server.Modes | One module per game mode; `Bastion/` holds the giant pathing (`Nav`), the horde brain and the town's stations |
+| `src/server/Maps` | ServerScriptService.Server.Maps | One module per map: builds it and says where each mode's spawns and objectives go |
+| `tools/tests` | (not synced) | Pure-Luau self-checks (`luau tools/tests/nav_test.luau`) |
 
 Services and controllers expose `Init` and `Start`. The bootstrap calls every `Init`, then every `Start`.
 
@@ -100,7 +141,8 @@ Services and controllers expose `Init` and `Start`. The bootstrap calls every `I
 1. Design doc and repo skeleton (this commit)
 2. Combat prototype: camera, gun, Skyhook Rig, one AI Colossus
 3. Match layer: teams, classes, Breakthrough mode, bots and Battle Points (increment 1, done);
-   score streaks, heroes and Vessels (next increments)
+   Payload, King of the Hill, Team Deathmatch, the Last Bastion wave mode, the mode vote and
+   the Stonegate and Emberwall maps (increment 2); more maps, score streaks, heroes and Vessels next
 4. Progression and launch: saved data, levels, shop, boosters, UI, publish checklist
 
 ## Checks

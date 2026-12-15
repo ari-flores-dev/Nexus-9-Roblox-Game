@@ -402,10 +402,11 @@ function UIController.SetWeapon(_self: Self, slot: number, name: string)
 	end
 end
 
--- Names the four slot boxes after the class loadout (shown on hover in Studio's explorer).
+-- Names the slot boxes after the loadout and hides the empty ones.
 function UIController.SetSlots(_self: Self, loadout: { string })
 	for i, box in slotBoxes do
 		box.Name = loadout[i] or `Slot{i}`
+		box.Visible = loadout[i] ~= nil
 	end
 end
 
@@ -478,11 +479,20 @@ function UIController.ShowHit(self: Self, kind: string, amount: number)
 	end)
 end
 
+-- The giant whose health bar to show: the nearest one, or in Last Bastion (where small giants
+-- swarm) the nearest living boss.
+local matchState: Instance? = nil
+
 local function nearestGiant(root: BasePart): Model?
 	local best: Model? = nil
-	local bestDistance = GIANT_BAR_RANGE
+	matchState = matchState or ReplicatedStorage:FindFirstChild("MatchState")
+	local state = matchState
+	local pveMode = state ~= nil and state:GetAttribute("Pve") == true
+	local bestDistance = if pveMode then math.huge else GIANT_BAR_RANGE
 	for _, giant in CollectionService:GetTagged("Colossus") do
-		if giant:IsA("Model") and giant.PrimaryPart then
+		local wanted = not pveMode
+			or (giant:GetAttribute("Boss") == true and ((giant:GetAttribute("Health") :: number?) or 0) > 0)
+		if wanted and giant:IsA("Model") and giant.PrimaryPart then
 			local distance = (giant:GetPivot().Position - root.Position).Magnitude
 			if distance < bestDistance then
 				best, bestDistance = giant, distance
@@ -536,7 +546,7 @@ local function update(dt: number)
 		local crippled = (giant:GetAttribute("Crippled") :: string?) or ""
 		local info = if health <= 0
 			then "Down. More will rise from the Aether Well."
-			else `Boiler Core: {spot}`
+			else `Boiler Core: {spot}   ·   {math.ceil(health)} / {math.ceil(maxHealth)}`
 		if crippled ~= "" and health > 0 then
 			info ..= `   ·   Crippled: {crippled}`
 		end

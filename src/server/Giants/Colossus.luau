@@ -62,14 +62,37 @@ export type Colossus = {
 	roamMin: Vector3,
 	roamMax: Vector3,
 	time: number,
+	-- Set by a controller (Last Bastion's horde) to steer the giant; nil walks to the nearest
+	-- soldier or wanders the roam box as before.
+	goal: Vector3?,
+	goalIsTarget: boolean, -- the goal is a soldier, so stop at striking distance
+	holdStill: boolean, -- stand in place (tearing down a barricade)
+	speedScale: number,
+	hitDamage: number?, -- fixed damage per stomp or swipe, instead of the kind's
+	groundFn: ((Vector3, number) -> number)?, -- ground height under a point (None: roamMin.Y)
+	unclamped: boolean, -- ignore the roam box (the horde keeps itself in the map)
+	brain: ((Colossus, number) -> ())?, -- called every step before moving
+	leap: { from: Vector3, to: Vector3, t: number, duration: number, height: number }?,
+	poseInterval: number,
+	sincePose: number,
+}
+
+export type Options = {
+	health: number?,
+	speedScale: number?,
+	hitDamage: number?,
+	groundFn: ((Vector3, number) -> number)?,
+	unclamped: boolean?,
+	poseInterval: number?, -- seconds between joint updates (save bandwidth on big hordes)
+	boss: boolean?,
 }
 
 local knockbackEvent = Net.event("Knockback")
 local rng = Random.new()
 
--- Every living soldier (players and bots) as root and humanoid pairs.
+-- Every soldier a giant may go after (players and bots, not ones in last stand).
 local function targets(): { Soldiers.Soldier }
-	return Soldiers.alive()
+	return Soldiers.targets()
 end
 
 local function flat(v: Vector3): Vector3
@@ -110,8 +133,10 @@ function Colossus.new(
 	spawn: CFrame,
 	parent: Instance,
 	roamMin: Vector3,
-	roamMax: Vector3
+	roamMax: Vector3,
+	options: Options?
 ): Colossus
+	local opts: Options = options or {}
 	local kind = Kinds[kindId] or Kinds.Colossus
 	local scale = kind.heightMeters * Combat.studsPerMeter / ColossusModel.HEIGHT
 	local hip = ColossusModel.HIP_HEIGHT * scale
@@ -125,13 +150,14 @@ function Colossus.new(
 		{ scale = scale, hide = kind.hide, outline = kind.outline }
 	)
 	rig.root.CFrame = spawn * CFrame.new(0, hip, 0)
+	local maxHealth = opts.health or kind.maxHealth
 	local self: Colossus = {
 		rig = rig,
 		kind = kind,
 		scale = scale,
 		hip = hip,
-		maxHealth = kind.maxHealth,
-		health = kind.maxHealth,
+		maxHealth = maxHealth,
+		health = maxHealth,
 		position = spawn.Position,
 		yaw = yaw,
 		phase = 0,
@@ -150,10 +176,27 @@ function Colossus.new(
 		roamMin = roamMin,
 		roamMax = roamMax,
 		time = 0,
+		goal = nil,
+		goalIsTarget = false,
+		holdStill = false,
+		speedScale = opts.speedScale or 1,
+		hitDamage = opts.hitDamage,
+		groundFn = opts.groundFn,
+		unclamped = opts.unclamped == true,
+		brain = nil,
+		leap = nil,
+		poseInterval = opts.poseInterval or 0,
+		sincePose = 0,
 	}
+	if kind.eyes then
+		for _, eye in rig.eyes do
+			eye.Color = kind.eyes
+		end
+	end
 	local model = rig.model
 	model:SetAttribute("Health", self.health)
-	model:SetAttribute("MaxHealth", kind.maxHealth)
+	model:SetAttribute("MaxHealth", maxHealth)
+	model:SetAttribute("Boss", opts.boss == true)
 	model:SetAttribute("DisplayName", kind.displayName)
 	model:SetAttribute("HeightMeters", kind.heightMeters)
 	model.Name = kind.displayName
@@ -210,11 +253,17 @@ local function impact(self: Colossus, kind: ActionKind)
 	local s = self.scale
 	local power = self.kind.damageScale
 	local knock = Tuning.knockback * math.clamp(power, 0.5, 1.4)
+	-- A fixed hit (Last Bastion) replaces the kind's damage: stomp and swipe deal it in full,
+	-- the shake half.
+	local fixed = self.hitDamage
+	local stompDamage = if fixed then fixed else Tuning.stompDamage * power
+	local swipeDamage = if fixed then fixed else Tuning.swipeDamage * power
+	local shakeDamage = if fixed then fixed * 0.5 else Tuning.shakeDamage * power
 	if kind == "Stomp" then
 		local foot = self.rig.segments.RightShin.Position
 		local center = Vector3.new(foot.X, self.position.Y + 2 * s, foot.Z)
 		shockwave(Vector3.new(foot.X, self.position.Y + 0.6, foot.Z), Tuning.stompRange * s, Palette.Steam)
-		hurtPlayersIn(center, Tuning.stompRange * s, Tuning.stompDamage * power, function(at: Vector3)
+		hurtPlayersIn(center, Tuning.stompRange * s, stompDamage, function(at: Vector3)
 			local away = flat(at - center)
 			local dir = if away.Magnitude > 0.1 then away.Unit else forward(self)
 			return dir * knock + Vector3.new(0, knock * 0.5, 0)
@@ -222,7 +271,7 @@ local function impact(self: Colossus, kind: ActionKind)
 	elseif kind == "Swipe" then
 		local center = (self.rig.root.CFrame * CFrame.new(2 * s, -4 * s, -13 * s)).Position
 		local right = self.rig.root.CFrame.RightVector
-		hurtPlayersIn(center, 13 * s, Tuning.swipeDamage * power, function()
+		hurtPlayersIn(center, 13 * s, swipeDamage, function()
 			return (forward(self) * 0.5 - right * 0.8).Unit * knock + Vector3.new(0, knock * 0.4, 0)
 		end)
 	else
@@ -231,7 +280,7 @@ local function impact(self: Colossus, kind: ActionKind)
 			vent:Emit(40)
 		end
 		shockwave(center, Tuning.shakeRadius * s, Palette.Steam)
-		hurtPlayersIn(center, (Tuning.shakeRadius + 2) * s, Tuning.shakeDamage * power, function(at: Vector3)
+		hurtPlayersIn(center, (Tuning.shakeRadius + 2) * s, shakeDamage, function(at: Vector3)
 			local away = flat(at - center)
 			local dir = if away.Magnitude > 0.1 then away.Unit else -forward(self)
 			return dir * knock + Vector3.new(0, knock * 0.6, 0)
@@ -268,7 +317,7 @@ local function finishAction(self: Colossus)
 	local armHurt = self.crippled.LeftArm or self.crippled.RightArm
 	self.cooldown = Tuning.attackCooldownSeconds * (if armHurt then 1.5 else 1) / self.kind.attackSpeed
 	for _, eye in self.rig.eyes do
-		eye.Color = Palette.Glow
+		eye.Color = self.kind.eyes or Palette.Glow
 	end
 	for _, vent in self.rig.vents do
 		vent.Rate = 4
@@ -333,11 +382,19 @@ local function applyPose(self: Colossus, pose: { [string]: CFrame })
 end
 
 local function clampToRoam(self: Colossus, position: Vector3): Vector3
-	return Vector3.new(
-		math.clamp(position.X, self.roamMin.X, self.roamMax.X),
-		self.roamMin.Y,
-		math.clamp(position.Z, self.roamMin.Z, self.roamMax.Z)
-	)
+	local x, z = position.X, position.Z
+	if not self.unclamped then
+		x = math.clamp(x, self.roamMin.X, self.roamMax.X)
+		z = math.clamp(z, self.roamMin.Z, self.roamMax.Z)
+	end
+	local groundFn = self.groundFn
+	if groundFn then
+		-- Follow the ground, stepping up onto low ledges and dropping off higher ones smoothly.
+		local ground = groundFn(Vector3.new(x, position.Y, z), self.hip)
+		local y = if ground >= position.Y then ground else math.max(ground, position.Y - 60 * 0.016 * 4)
+		return Vector3.new(x, y, z)
+	end
+	return Vector3.new(x, self.roamMin.Y, z)
 end
 
 local function stepDead(self: Colossus, dt: number)
@@ -366,10 +423,42 @@ function Colossus.step(self: Colossus, dt: number)
 		return
 	end
 	self.cooldown = math.max(0, self.cooldown - dt)
+	local brain = self.brain
+	if brain then
+		brain(self, dt)
+	end
 
 	local pose: { [string]: CFrame } = {}
 	local speed = 0
 	local target = nearestTarget(self)
+
+	-- A leap (onto a rooftop or across a gap): a fixed arc, arms thrown forward.
+	local leap = self.leap
+	if leap then
+		leap.t += dt
+		local f = math.clamp(leap.t / leap.duration, 0, 1)
+		local flatPos = leap.from:Lerp(leap.to, f)
+		self.position = flatPos + Vector3.new(0, math.sin(f * math.pi) * leap.height, 0)
+		local offset = flat(leap.to - leap.from)
+		if offset.Magnitude > 0.5 then
+			self.yaw = math.atan2(-offset.X, -offset.Z)
+		end
+		pose.Torso = CFrame.Angles(-0.5, 0, 0)
+		pose.LeftUpperArm = CFrame.Angles(1.4, 0, -0.3)
+		pose.RightUpperArm = CFrame.Angles(1.4, 0, 0.3)
+		pose.LeftThigh = CFrame.Angles(0.9, 0, 0)
+		pose.RightThigh = CFrame.Angles(-0.4, 0, 0)
+		pose.LeftShin = CFrame.Angles(-1.2, 0, 0)
+		if f >= 1 then
+			self.leap = nil
+			self.position = leap.to
+			shockwave(leap.to + Vector3.new(0, 0.6, 0), 10 * self.scale, Palette.Steam)
+		end
+		self.rig.root.CFrame = CFrame.new(self.position + Vector3.new(0, self.hip, 0))
+			* CFrame.Angles(0, self.yaw, 0)
+		applyPose(self, pose)
+		return
+	end
 
 	if #riders(self) > 0 then
 		self.riderTime += dt
@@ -403,12 +492,14 @@ function Colossus.step(self: Colossus, dt: number)
 		if action.t >= action.windup + action.strike + action.recover then
 			finishAction(self)
 		end
-	else
-		-- Walk toward the target, or wander around the lot.
-		local goal: Vector3? = if target then target.Position else self.wanderGoal
+	elseif not self.holdStill then
+		-- Walk toward the controller's goal, the target, or wander around the lot.
+		local steered = self.goal
+		local goal: Vector3? = steered or (if target then target.Position else self.wanderGoal)
 		self.wanderTimer -= dt
 		if
-			not target
+			not steered
+			and not target
 			and (not goal or self.wanderTimer <= 0 or flat(goal - self.position).Magnitude < 8 * self.scale)
 		then
 			goal = Vector3.new(
@@ -426,10 +517,15 @@ function Colossus.step(self: Colossus, dt: number)
 				local diff = (desired - self.yaw + math.pi) % (2 * math.pi) - math.pi
 				local turn = self.kind.turnSpeed * dt
 				self.yaw += math.clamp(diff, -turn, turn)
-				local stopAt = if target then Tuning.stompRange * 0.6 * self.scale else 4 * self.scale
+				local stopAt = if steered
+					then (if self.goalIsTarget then Tuning.stompRange * 0.45 * self.scale else 0.5)
+					elseif target then Tuning.stompRange * 0.6 * self.scale
+					else 4 * self.scale
 				if offset.Magnitude > stopAt and math.abs(diff) < math.rad(70) then
 					local legHurt = self.crippled.LeftLeg or self.crippled.RightLeg
-					speed = if legHurt then self.kind.walkSpeed * 0.5 else self.kind.walkSpeed
+					speed = (if legHurt then self.kind.walkSpeed * 0.5 else self.kind.walkSpeed)
+						* self.speedScale
+					speed = math.min(speed, offset.Magnitude / math.max(dt, 1 / 240))
 				end
 			end
 		end
@@ -440,14 +536,48 @@ function Colossus.step(self: Colossus, dt: number)
 	self.moveBlend += (targetBlend - self.moveBlend) * math.min(1, dt * 4)
 	self.phase += dt * speed * 0.32 / self.scale -- bigger giants take longer strides
 
-	walkPose(self, pose)
-	if action then
-		actionPose(action, pose)
-	end
 	local bob = math.abs(math.sin(self.phase)) * 0.6 * self.scale * self.moveBlend
 	self.rig.root.CFrame = CFrame.new(self.position + Vector3.new(0, self.hip - bob, 0))
 		* CFrame.Angles(0, self.yaw, 0)
-	applyPose(self, pose)
+	self.sincePose += dt
+	if self.sincePose >= self.poseInterval then
+		self.sincePose = 0
+		walkPose(self, pose)
+		if action then
+			actionPose(action, pose)
+		end
+		applyPose(self, pose)
+	end
+end
+
+-- Starts an attack now, if the giant is free (used to tear down barricades).
+function Colossus.attack(self: Colossus, kind: ActionKind): boolean
+	if self.dead or self.action or self.leap then
+		return false
+	end
+	startAction(self, kind)
+	return true
+end
+
+-- Leaps in an arc to `to` (a point on the ground or a roof). `height` overrides the arc's
+-- peak above the start (to clear a wall).
+function Colossus.leapTo(self: Colossus, to: Vector3, duration: number?, height: number?)
+	if self.dead or self.leap then
+		return
+	end
+	self.action = nil
+	local distance = (to - self.position).Magnitude
+	self.leap = {
+		from = self.position,
+		to = to,
+		t = 0,
+		duration = duration or math.clamp(distance / 45, 0.6, 1.6),
+		height = height or math.max(8, (to.Y - self.position.Y) + 10 + distance * 0.15),
+	}
+end
+
+function Colossus.isBusy(self: Colossus): boolean
+	return self.action ~= nil or self.leap ~= nil
 end
 
 local function shiftCore(self: Colossus): string

@@ -1,8 +1,9 @@
 --!strict
--- WeaponController: your class loadout. 1 primary (Lever Carbine, Drum Trench Gun or Harrier
--- Bolt Carbine), 2 Kestrel Pistol, 3 Blast Pikes, 4 Rig Sabres; mouse wheel or gamepad Y cycles. F slashes with the sabres
--- from any weapon. Shots are drawn right away on this client and sent to CombatService,
--- which decides what they hit.
+-- WeaponController: your loadout. In the PvP modes it's your class kit (1 primary, 2 Kestrel
+-- Pistol, 3 Blast Pikes, 4 Rig Sabres); in Last Bastion it's whatever you've bought. The server
+-- sends the loadout and ammo (LoadoutSync) on every spawn and change. 1-4 pick a slot, the
+-- mouse wheel or gamepad Y cycles, F slashes with the sabres from any weapon. Shots are drawn
+-- right away on this client and sent to CombatService, which decides what they hit.
 local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -37,15 +38,23 @@ local WeaponController = {
 }
 type Self = typeof(WeaponController)
 
--- The looping upper-body hold for each weapon.
-local HOLDS: { [string]: string } = {
-	KestrelPistol = "HoldPistol",
-	HarrierCarbine = "HoldRifle",
-	LeverCarbine = "HoldRifle",
-	DrumTrenchGun = "HoldRifle",
-	BlastPikes = "HoldPike",
-	RigSabres = "HoldSabres",
-}
+-- The looping upper-body hold for a weapon.
+local function holdOf(weaponId: string): string?
+	local weapon = Weapons[weaponId]
+	return weapon and weapon.hold
+end
+
+-- Tonic multipliers (Last Bastion) the server puts on the player.
+local function multiplier(name: string): number
+	local value = player:GetAttribute(name)
+	return if typeof(value) == "number" then math.clamp(value, 0.3, 1) else 1
+end
+
+local function downed(): boolean
+	return player:GetAttribute("Downed") == true
+end
+
+local lastSync = 0 -- when the server last sent the loadout
 
 local controllers: { [string]: any }
 local remotes: { [string]: RemoteEvent } = {}
@@ -120,9 +129,9 @@ function WeaponController._refreshHud(self: Self)
 	local weapon = self:Current()
 	local ui = controllers.UIController
 	local ammo = self.ammo[self.equipped]
-	if weapon.kind == "Blade" then
+	if weapon.kind == "Blade" or not ammo then
 		ui:SetAmmo("", false)
-	elseif weapon.reserve then
+	elseif ammo.reserve ~= math.huge then
 		ui:SetAmmo(`{ammo.magazine} / {ammo.reserve}`, ammo.magazine == 0)
 	else
 		ui:SetAmmo(`{ammo.magazine} / {weapon.magazine}`, ammo.magazine <= math.max(1, weapon.magazine // 4))
@@ -131,7 +140,10 @@ function WeaponController._refreshHud(self: Self)
 end
 
 function WeaponController.Equip(self: Self, weaponId: string)
-	if weaponId == self.equipped or not Weapons[weaponId] then
+	if weaponId == self.equipped or not Weapons[weaponId] or not self.ammo[weaponId] then
+		return
+	end
+	if downed() and weaponId ~= "KestrelPistol" then
 		return
 	end
 	self.equipped = weaponId
@@ -142,11 +154,14 @@ function WeaponController.Equip(self: Self, weaponId: string)
 	controllers.CameraController.aimFov = self:Current().aimFov or Combat.Camera.aimFov
 	remotes.EquipWeapon:FireServer(weaponId)
 	controllers.AnimationController:Stop("Reload")
-	controllers.AnimationController:SetGroup("hold", HOLDS[weaponId])
+	controllers.AnimationController:SetGroup("hold", holdOf(weaponId))
 	self:_refreshHud()
 end
 
 function WeaponController.Cycle(self: Self, step: number)
+	if #Loadout == 0 then
+		return
+	end
 	local index = table.find(Loadout, self.equipped) or 1
 	self:Equip(Loadout[(index - 1 + step) % #Loadout + 1])
 end
@@ -154,17 +169,24 @@ end
 function WeaponController.Reload(self: Self)
 	local weapon = self:Current()
 	local ammo = self.ammo[self.equipped]
-	if self.reloading or not weapon.magazine or ammo.magazine >= weapon.magazine or ammo.reserve <= 0 then
+	if
+		self.reloading
+		or not ammo
+		or not weapon.magazine
+		or ammo.magazine >= weapon.magazine
+		or ammo.reserve <= 0
+	then
 		return
 	end
+	local seconds = weapon.reloadSeconds * multiplier("ReloadMult")
 	self.reloading = true
 	self.reloadToken += 1
 	local token = self.reloadToken
 	local weaponId = self.equipped
 	remotes.Reload:FireServer(weaponId)
-	controllers.AnimationController:Play("Reload", 0.1, 1 / weapon.reloadSeconds)
+	controllers.AnimationController:Play("Reload", 0.1, 1 / seconds)
 	controllers.UIController:SetReloading(true)
-	task.delay(weapon.reloadSeconds, function()
+	task.delay(seconds, function()
 		if self.reloadToken == token then
 			local take = math.min(weapon.magazine - ammo.magazine, ammo.reserve)
 			ammo.magazine += take
@@ -182,10 +204,13 @@ function WeaponController._spend(self: Self, weapon: any): boolean
 		return false
 	end
 	local now = os.clock()
-	if now - self.lastShot < weapon.fireInterval then
+	if now - self.lastShot < weapon.fireInterval * multiplier("FireRateMult") then
 		return false
 	end
 	local ammo = self.ammo[self.equipped]
+	if not ammo then
+		return false
+	end
 	if ammo.magazine <= 0 then
 		self:Reload()
 		return false
@@ -199,7 +224,8 @@ function WeaponController._afterShot(self: Self, weapon: any)
 	controllers.CameraController:AddRecoil(weapon.recoilDegrees)
 	controllers.UIController:KickCrosshair()
 	self:_refreshHud()
-	if self.ammo[self.equipped].magazine <= 0 then
+	local ammo = self.ammo[self.equipped]
+	if ammo and ammo.magazine <= 0 then
 		self:Reload()
 	end
 end
@@ -255,7 +281,7 @@ end
 
 function WeaponController.Slash(self: Self)
 	local _, root = character()
-	if not root then
+	if not root or downed() then
 		return
 	end
 	local now = os.clock()
@@ -273,7 +299,7 @@ end
 function WeaponController._step(self: Self)
 	-- Keep the weapon hold playing (it restarts after respawns and once animations load).
 	local anims = controllers.AnimationController
-	local hold = HOLDS[self.equipped]
+	local hold = holdOf(self.equipped)
 	if hold and anims.groups.hold ~= hold and anims:Has(hold) then
 		anims:SetGroup("hold", hold)
 	end
@@ -394,15 +420,44 @@ function WeaponController.Start(self: Self)
 		end
 	end)
 
+	-- The server's word on the loadout: slot order, ammo (-1 reserve: unlimited) and the weapon
+	-- in hand. Sent on every spawn, purchase, refill, forge and down.
+	Net.event("LoadoutSync").OnClientEvent
+		:Connect(function(list: { string }, ammoList: { [string]: { number } }, equipped: string)
+			lastSync = os.clock()
+			local ammo: { [string]: Ammo } = {}
+			for id, entry in ammoList do
+				ammo[id] = { magazine = entry[1], reserve = if entry[2] < 0 then math.huge else entry[2] }
+			end
+			if self.reloading then
+				-- The server already finished this reload when it started; take its numbers.
+				self.reloadToken += 1
+				self.reloading = false
+				controllers.UIController:SetReloading(false)
+			end
+			Loadout = if downed() then { "KestrelPistol" } else table.clone(list)
+			self.ammo = ammo
+			local wanted = if downed() then "KestrelPistol" else equipped
+			if wanted ~= self.equipped then
+				self.equipped = ""
+				self:Equip(wanted)
+			end
+			controllers.UIController:SetSlots(Loadout)
+			self:_refreshHud()
+		end)
+
 	player.CharacterAdded:Connect(function()
 		self.reloadToken += 1
 		self.reloading = false
 		self.triggerHeld = false
+		controllers.UIController:SetReloading(false)
+		if os.clock() - lastSync < 2 then
+			return -- the server's loadout for this spawn already arrived
+		end
 		self.ammo = freshAmmo()
 		self.equipped = "" -- forces Equip to run
 		self:Equip(Loadout[1])
 		controllers.UIController:SetSlots(Loadout)
-		controllers.UIController:SetReloading(false)
 	end)
 	controllers.CameraController.aimFov = self:Current().aimFov
 	self:_refreshHud()

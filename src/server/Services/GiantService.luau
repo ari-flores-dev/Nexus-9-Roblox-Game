@@ -1,6 +1,9 @@
--- GiantService: runs the wild Colossi and applies hits to them. During a battle MatchService
--- turns them on (SetWild); the roster in Config/Match decides which kinds rise from the Aether
--- Well, how many, when, and how soon a fallen one is replaced. Player Vessels come later.
+--!strict
+-- GiantService: runs every Colossus on the field and applies hits to them.
+--   Wild giants (PvP): during a battle MatchService turns them on (SetWild); the roster in
+--   Config/Match decides which kinds rise on the current map, how many, when, and how soon a
+--   fallen one is replaced. Maps without a `wild` section have none.
+--   Horde giants (Last Bastion): the mode spawns them with Spawn and steers them itself.
 local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -19,44 +22,54 @@ local slots: { Slot } = {}
 local world: any
 local wildEnabled = false
 local rng = Random.new()
+local folder: Folder
 
--- The 50 m Warden walks the whole map; everything else stays around the freight lot.
-local WHOLE_MAP_MIN = Vector3.new(-260, 0.4, -330)
-local WHOLE_MAP_MAX = Vector3.new(260, 0.4, 320)
+-- Called when a horde giant's body is cleared (after it fell), so the mode can forget it.
+GiantService.onRemoved = nil :: ((Colossus.Colossus) -> ())?
 
-local function spawnColossus(slot: Slot)
-	local arena = world.arena
+local function spawnWild(slot: Slot)
+	local wild = world.map and world.map.wild
+	if not wild then
+		return
+	end
 	local spawn: CFrame
-	local roamMin, roamMax = arena.roamMin, arena.roamMax
+	local roamMin, roamMax = wild.roamMin, wild.roamMax
 	if slot.wholeMap then
-		-- Wades in from beyond the east sheds.
-		spawn = CFrame.new(330, 0.4, -120) * CFrame.Angles(0, math.pi / 2, 0)
-		roamMin, roamMax = WHOLE_MAP_MIN, WHOLE_MAP_MAX
+		spawn = wild.wardenEntry
+		roamMin, roamMax = wild.wholeMin, wild.wholeMax
 	else
-		-- Climbs out of the Aether Well, a little off center so packs don't stack.
+		-- Rises a little off center so packs don't stack.
 		local angle = rng:NextNumber() * math.pi * 2
 		local offset = Vector3.new(math.cos(angle), 0, math.sin(angle)) * rng:NextNumber(0, 10)
-		spawn = arena.giantSpawn + offset
+		spawn = wild.giantSpawn + offset
 	end
-	local giant = Colossus.new(slot.kind, spawn, workspace, roamMin, roamMax)
+	local giant = Colossus.new(slot.kind, spawn, folder, roamMin, roamMax)
 	slot.giant = giant
 	table.insert(giants, giant)
 end
 
 function GiantService:Init(services: { [string]: any })
 	world = services.WorldService
+	folder = Instance.new("Folder")
+	folder.Name = "Colossi"
+	folder.Parent = workspace
 end
 
--- Turns wild Colossi on (each roster line starts after its firstAfter, plus `delaySeconds`)
--- or off (removes them all).
-function GiantService:SetWild(on: boolean, delaySeconds: number?)
-	wildEnabled = on
+-- Removes every giant, wild or horde, right away.
+function GiantService:ClearAll()
 	for _, giant in giants do
 		Colossus.destroy(giant)
 	end
 	table.clear(giants)
 	table.clear(slots)
-	if not on then
+end
+
+-- Turns wild Colossi on (each roster line starts after its firstAfter, plus `delaySeconds`)
+-- or off (removes them all).
+function GiantService:SetWild(on: boolean, delaySeconds: number?)
+	wildEnabled = on and world.map ~= nil and world.map.wild ~= nil
+	self:ClearAll()
+	if not wildEnabled then
 		return
 	end
 	local now = os.clock()
@@ -73,6 +86,23 @@ function GiantService:SetWild(on: boolean, delaySeconds: number?)
 	end
 end
 
+-- Spawns one giant for a mode to control (Last Bastion). The mode sets its brain and goal.
+function GiantService:Spawn(
+	kind: string,
+	at: CFrame,
+	roamMin: Vector3,
+	roamMax: Vector3,
+	options: Colossus.Options?
+): Colossus.Colossus
+	local giant = Colossus.new(kind, at, folder, roamMin, roamMax, options)
+	table.insert(giants, giant)
+	return giant
+end
+
+function GiantService:All(): { Colossus.Colossus }
+	return giants
+end
+
 function GiantService:Start()
 	RunService.Heartbeat:Connect(function(dt: number)
 		for i = #giants, 1, -1 do
@@ -82,6 +112,10 @@ function GiantService:Start()
 			if giant.dead and giant.deadTime >= Combat.Colossus.respawnSeconds then
 				Colossus.destroy(giant)
 				table.remove(giants, i)
+				local removed = GiantService.onRemoved
+				if removed then
+					removed(giant)
+				end
 			end
 		end
 		if not wildEnabled then
@@ -101,7 +135,7 @@ function GiantService:Start()
 				end
 				slot.nextAt = now + (if line then line.respawn else 120)
 			elseif not giant and now >= slot.nextAt then
-				spawnColossus(slot)
+				spawnWild(slot)
 			end
 		end
 	end)
@@ -109,6 +143,9 @@ end
 
 -- Returns the Colossus that `part` belongs to, if any.
 function GiantService:FromPart(part: Instance): Colossus.Colossus?
+	if not part:IsDescendantOf(folder) then
+		return nil
+	end
 	for _, giant in giants do
 		if part:IsDescendantOf(giant.rig.model) then
 			return giant
