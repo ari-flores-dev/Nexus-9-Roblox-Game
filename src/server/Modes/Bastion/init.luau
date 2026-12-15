@@ -22,6 +22,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 
 local Bastion = require(ReplicatedStorage.Shared.Config.Bastion)
+local Combat = require(ReplicatedStorage.Shared.Config.Combat)
 local Net = require(ReplicatedStorage.Shared.Net)
 local Types = require(script.Parent.Types)
 local Colossus = require(script.Parent.Parent.Giants.Colossus)
@@ -53,10 +54,6 @@ local PowerUps: { [string]: any } = Bastion.PowerUps :: any
 local NAV_SPACING = 4
 local FLOW_SECONDS = 0.4
 local GRACE_SECONDS = 10 -- after (re)spawning everyone, before "nobody is standing" ends the game
-
-local function lerp(a: number, b: number, t: number): number
-	return a + (b - a) * t
-end
 
 return function(host: Types.Host): Types.Mode
 	local services = host.services
@@ -91,7 +88,6 @@ return function(host: Types.Host): Types.Mode
 	local graceUntil = 0
 	local flowAt = 0
 	local roundHealth = Rounds.baseHealth
-	local roundSpeed = Rounds.startSpeed
 	local stopped = false
 
 	-- Rays against the town only (never soldiers, giants or effects).
@@ -262,11 +258,20 @@ return function(host: Types.Host): Types.Mode
 		return (Rounds.baseHealth + Rounds.healthPerRound * 8) * Rounds.healthGrowth ^ (r - 9)
 	end
 
-	local function speedFor(r: number): number
-		if r < Rounds.fullSpeedRound then
-			return lerp(Rounds.startSpeed, 1, (r - 1) / (Rounds.fullSpeedRound - 1))
+	-- How fast this giant moves (studs per second) and how hard it runs (0 walk, 1 sprint).
+	-- Speedwalkers phase in over rounds 3-5, sprinters over rounds 6-8.
+	local function pickGait(r: number): (number, number)
+		local function share(from: number, all: number): number
+			return math.clamp((r - from + 1) / (all - from + 1), 0, 1)
 		end
-		return lerp(1, Rounds.lateSpeed, math.clamp((r - Rounds.fullSpeedRound) / 15, 0, 1))
+		if rng:NextNumber() < share(Rounds.sprintFrom, Rounds.sprintAll) then
+			return Rounds.sprintSpeed, 1
+		elseif
+			rng:NextNumber() < share(Rounds.speedwalkFrom, Rounds.speedwalkAll) or r >= Rounds.sprintFrom
+		then
+			return Rounds.speedwalkSpeed, 0.5
+		end
+		return Rounds.walkSpeed, 0
 	end
 
 	local function groundFn(position: Vector3, _hip: number): number
@@ -274,21 +279,24 @@ return function(host: Types.Host): Types.Mode
 	end
 
 	-- A breach in an open district, favoring districts where soldiers are.
+	-- A breach in an open district, strongly favoring the ones closest to a soldier, so the
+	-- horde comes in where the players are.
 	local function pickBreach(): any?
-		local occupied: { [string]: boolean } = {}
-		for _, rec in records do
-			local soldier = standing(rec)
-			if soldier then
-				local zone = zoneOf(soldier.root.Position)
-				if zone then
-					occupied[zone] = true
-				end
-			end
+		local positions: { Vector3 } = {}
+		for _, soldier in Soldiers.targets() do
+			table.insert(positions, soldier.root.Position)
 		end
 		local total = 0
 		local weights: { number } = {}
 		for i, breach in layout.breaches do
-			local w = if not stations.unlocked[breach.zone] then 0 elseif occupied[breach.zone] then 4 else 1
+			local w = 0
+			if stations.unlocked[breach.zone] then
+				local nearest = 400
+				for _, position in positions do
+					nearest = math.min(nearest, (position - breach.inside).Magnitude)
+				end
+				w = 1 / (1 + nearest / 30) ^ 3
+			end
 			weights[i] = w
 			total += w
 		end
@@ -317,9 +325,15 @@ return function(host: Types.Host): Types.Mode
 			then Rounds.wardenHitDamage
 			elseif info.boss then Rounds.bossHitDamage
 			else Rounds.hitDamage
+		local kind = (Combat.ColossusKinds :: any)[kindId]
+		local speed, gait = pickGait(round)
+		if info.boss or info.warden then
+			speed, gait = kind.walkSpeed, if info.boss then 1 else 0
+		end
 		local giant: Giant = giants:Spawn(kindId, at, layout.bounds.min, layout.bounds.max, {
 			health = math.floor(health),
-			speedScale = if info.boss or info.warden then 1 else roundSpeed,
+			speedScale = speed / kind.walkSpeed,
+			gait = gait,
 			hitDamage = hitDamage,
 			groundFn = if info.warden then nil else groundFn,
 			unclamped = true,
@@ -667,7 +681,6 @@ return function(host: Types.Host): Types.Mode
 		toSpawn = math.floor(math.min(Rounds.maxCount, count))
 		spawned = 0
 		roundHealth = healthFor(r)
-		roundSpeed = speedFor(r)
 		spawnInterval = math.max(Rounds.minSpawnInterval, Rounds.spawnInterval * 0.93 ^ (r - 1))
 		nextSpawnAt = host.now() + 1
 		dropsThisRound = 0
@@ -801,6 +814,8 @@ return function(host: Types.Host): Types.Mode
 				tearPlank = stations.tearPlank,
 				now = host.now,
 				wallHeight = layout.wallHeight or 46,
+				breaches = layout.breaches,
+				unlocked = stations.unlocked,
 			}
 			Soldiers.onLethal = onLethal
 			giants.onRemoved = function(giant: Giant)

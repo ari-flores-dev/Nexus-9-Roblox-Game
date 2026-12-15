@@ -22,19 +22,37 @@ starts on Last Bastion in Emberwall behind the first vote.
 | Mode | How it plays | Maps |
 | --- | --- | --- |
 | Breakthrough | Attackers take objectives phase by phase; defenders hold | Rail Yards |
-| Payload | Attackers escort the Boiler Wagon through checkpoints; defenders stop it | Rail Yards, Stonegate Garrison |
-| King of the Hill | Hold the hill to score; it moves every so often | Rail Yards, Stonegate Garrison |
-| Team Deathmatch | First team to the kill target | Rail Yards, Stonegate Garrison |
-| Last Bastion | Co-op survival against endless rounds of giants (below) | Emberwall |
+| Payload | Attackers escort the Boiler Wagon through checkpoints; defenders stop it | Rail Yards, Stonegate Garrison, Harrow Ridge, Millbrook, Crown Spire, Elderwood Grove, Saltglass Coast, Port Vesper, Ashen March |
+| King of the Hill | Hold the hill to score; it moves every so often | Rail Yards, Stonegate Garrison, Harrow Ridge, Millbrook, Crown Spire, Elderwood Grove, Saltglass Coast, Port Vesper, Ashen March |
+| Team Deathmatch | First team to the kill target | Rail Yards, Stonegate Garrison, Harrow Ridge, Millbrook, Crown Spire, Elderwood Grove, Saltglass Coast, Port Vesper, Ashen March |
+| Last Bastion | Co-op survival against endless rounds of giants (below) | Emberwall, Harrow Ridge, Millbrook, Crown Spire, Elderwood Grove, Saltglass Coast, Port Vesper, Ashen March |
 
 Modes live in `src/server/Modes` (one module each, run by `MatchService`); maps in
 `src/server/Maps`. Mode and map names and the vote are in `src/shared/Config/Modes.luau`.
 
+Every Last Bastion map shares one fort plan (`src/server/Maps/Fort.luau`): six districts behind
+a curtain wall, the same gates, breaches and stations, dressed differently on each map. In the
+PvP modes the same towns open up: gates stand open, the Dominion spawn by the south gate and
+the Concord hold the keep, and the Boiler Wagon rolls through the Keep Steps gate. Harrow Ridge
+puts the fort on a ridge above a trench battlefield; in PvP the fight runs from the Dominion
+trenches across no-man's-land and up the slope into the fort.
+
+| Map | Look |
+| --- | --- |
+| Emberwall | Frontier town at dusk (the original Last Bastion map) |
+| Millbrook | Farming village, timber palisade, windmill and granary silos |
+| Crown Spire | White-stone capital, cathedral, clock tower and the spire on the keep |
+| Elderwood Grove | Log fort among giant trees with branch platforms to swing from |
+| Saltglass Coast | Sea fort on a beach, lighthouse, salt pans, ships offshore |
+| Port Vesper | Brick harbor ward at night, festival stage, chimneys, warships |
+| Ashen March | Sandstone caravan fort in a desert of dunes and giant bones |
+| Harrow Ridge | Fort on a ridge over trenches, wire, craters and a fallen steam walker |
+
 ### Last Bastion
 
-Everyone starts in Lantern Square with 500 points, a Kestrel Pistol and the Rig Sabres. Giants
-come out of the forest, tear the planks off the breaches in the town wall and hunt you through
-the streets. Hits, kills and rebuilding planks (G at a breach) earn points. Spend them (G) on:
+Everyone starts in the south district (Lantern Square on Emberwall) with 500 points, a Kestrel
+Pistol and the Rig Sabres. Giants come out of the wilds, tear the planks off the breaches in the
+town wall and hunt you through the streets. Hits, kills and rebuilding planks (G at a breach) earn points. Spend them (G) on:
 
 - **Gates** into the five other districts (each opens more breaches, and the wards over the walls)
 - **Wall-buys**: WW1-style guns on the walls, or ammo for one you carry
@@ -44,6 +62,10 @@ the streets. Hits, kills and rebuilding planks (G at a breach) earn points. Spen
   damage), Second Wind (revive; alone, get back up yourself), Fleetfoot (sprint), Bellows (Steam)
 - **The Aether Forge** (Old Keep): upgrades the gun in your hands
 - **The Fortune Crate** (Chapel Close): a random gun
+
+Giants always head for the nearest soldier and come in at the breaches closest to you. They
+walk in rounds 1 and 2, start to speedwalk from round 3 (all of them by round 5) and to sprint
+from round 6 (all of them by round 8).
 
 A Ravager (a fast boss that vaults the wall) joins every 8th round and the 50 m Warden every
 30th. Kills sometimes drop power-ups: Full Munitions, Deathblow, Double Pay, Firestorm and
@@ -142,7 +164,8 @@ Services and controllers expose `Init` and `Start`. The bootstrap calls every `I
 2. Combat prototype: camera, gun, Skyhook Rig, one AI Colossus
 3. Match layer: teams, classes, Breakthrough mode, bots and Battle Points (increment 1, done);
    Payload, King of the Hill, Team Deathmatch, the Last Bastion wave mode, the mode vote and
-   the Stonegate and Emberwall maps (increment 2); more maps, score streaks, heroes and Vessels next
+   the Stonegate and Emberwall maps (increment 2); seven more fort maps including the Harrow Ridge
+   trench battlefield (increment 3); score streaks, heroes and Vessels next
 4. Progression and launch: saved data, levels, shop, boosters, UI, publish checklist
 
 ## Checks

@@ -47,10 +47,16 @@ return table.freeze({
 		baseHealth = 150,
 		healthPerRound = 100,
 		healthGrowth = 1.1,
-		-- Speed as a fraction of each kind's walk speed: shamblers early, runners later.
-		startSpeed = 0.42,
-		fullSpeedRound = 10,
-		lateSpeed = 1.15, -- by round 25
+		-- Gaits, in studs per second (a soldier walks 18 and sprints 27). Rounds 1-2 walk; from
+		-- round 3 a growing share speedwalks (all of them by round 5); from round 6 a growing
+		-- share sprints (all of them by round 8).
+		walkSpeed = 8,
+		speedwalkSpeed = 15,
+		sprintSpeed = 24,
+		speedwalkFrom = 3,
+		speedwalkAll = 5,
+		sprintFrom = 6,
+		sprintAll = 8,
 		hitDamage = 55, -- every giant hit on a soldier (three hits down without Ironhide)
 		bossHitDamage = 90,
 		wardenHitDamage = 80,

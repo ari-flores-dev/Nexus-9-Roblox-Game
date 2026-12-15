@@ -75,6 +75,7 @@ export type Colossus = {
 	leap: { from: Vector3, to: Vector3, t: number, duration: number, height: number }?,
 	poseInterval: number,
 	sincePose: number,
+	gait: number, -- 0 walk, 0.5 speedwalk, 1 sprint: how hard it leans and pumps its arms
 }
 
 export type Options = {
@@ -85,6 +86,7 @@ export type Options = {
 	unclamped: boolean?,
 	poseInterval: number?, -- seconds between joint updates (save bandwidth on big hordes)
 	boss: boolean?,
+	gait: number?,
 }
 
 local knockbackEvent = Net.event("Knockback")
@@ -187,6 +189,7 @@ function Colossus.new(
 		leap = nil,
 		poseInterval = opts.poseInterval or 0,
 		sincePose = 0,
+		gait = opts.gait or 0,
 	}
 	if kind.eyes then
 		for _, eye in rig.eyes do
@@ -360,19 +363,21 @@ local function actionPose(action: Action, pose: { [string]: CFrame })
 end
 
 local function walkPose(self: Colossus, pose: { [string]: CFrame })
-	local swing = math.sin(self.phase) * 0.5 * self.moveBlend
-	local lift = self.moveBlend * 0.8
+	-- Faster gaits lean in, stride longer and pump bent arms.
+	local run = self.gait * self.moveBlend
+	local swing = math.sin(self.phase) * (0.5 + 0.35 * self.gait) * self.moveBlend
+	local lift = self.moveBlend * (0.8 + 0.7 * self.gait)
 	local breathe = math.sin(self.time * 1.6) * 0.03
-	pose.Torso = CFrame.Angles(-0.18 + breathe, math.sin(self.phase) * 0.08 * self.moveBlend, 0)
-	pose.Head = CFrame.Angles(0.12 - breathe, 0, 0)
+	pose.Torso = CFrame.Angles(-0.18 - 0.4 * run + breathe, math.sin(self.phase) * 0.08 * self.moveBlend, 0)
+	pose.Head = CFrame.Angles(0.12 + 0.3 * run - breathe, 0, 0)
 	pose.LeftThigh = CFrame.Angles(swing, 0, 0)
 	pose.RightThigh = CFrame.Angles(-swing, 0, 0)
 	pose.LeftShin = CFrame.Angles(-math.max(0, math.cos(self.phase)) * lift, 0, 0)
 	pose.RightShin = CFrame.Angles(-math.max(0, -math.cos(self.phase)) * lift, 0, 0)
-	pose.LeftUpperArm = CFrame.Angles(-swing * 0.7, 0, -0.08)
-	pose.RightUpperArm = CFrame.Angles(swing * 0.7, 0, 0.08)
-	pose.LeftForearm = CFrame.Angles(0.3, 0, 0)
-	pose.RightForearm = CFrame.Angles(0.3, 0, 0)
+	pose.LeftUpperArm = CFrame.Angles(-swing * (0.7 + 0.6 * self.gait), 0, -0.08)
+	pose.RightUpperArm = CFrame.Angles(swing * (0.7 + 0.6 * self.gait), 0, 0.08)
+	pose.LeftForearm = CFrame.Angles(0.3 + 1.1 * run, 0, 0)
+	pose.RightForearm = CFrame.Angles(0.3 + 1.1 * run, 0, 0)
 end
 
 local function applyPose(self: Colossus, pose: { [string]: CFrame })

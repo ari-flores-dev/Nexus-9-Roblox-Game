@@ -75,6 +75,17 @@ function Build.ball(
 	return part
 end
 
+-- Stretches a ball into an ellipsoid of `size`: a block (for collision) drawn as a sphere mesh.
+-- Ball parts can only be round, so mounds, dunes, haystacks and canopies use this.
+function Build.squash(part: Part, size: Vector3): Part
+	part.Shape = Enum.PartType.Block
+	part.Size = size
+	local mesh = Instance.new("SpecialMesh")
+	mesh.MeshType = Enum.MeshType.Sphere
+	mesh.Parent = part
+	return part
+end
+
 function Build.model(name: string, parent: Instance?): Model
 	local model = Instance.new("Model")
 	model.Name = name

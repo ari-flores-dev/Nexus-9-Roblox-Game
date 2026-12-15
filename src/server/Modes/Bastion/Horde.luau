@@ -30,6 +30,8 @@ export type Ctx = {
 	tearPlank: (breach: any) -> (),
 	now: () -> number,
 	wallHeight: number,
+	breaches: { any },
+	unlocked: { [string]: boolean }, -- open districts
 }
 
 type Brain = {
@@ -44,6 +46,7 @@ type Brain = {
 	stuckCount: number,
 	elevatedSince: number?,
 	leapReadyAt: number,
+	rethinkAt: number, -- next time it looks for a breach closer to the soldiers
 }
 
 local INF = math.huge
@@ -181,6 +184,35 @@ local function unstick(giant: Colossus.Colossus, brain: Brain, ctx: Ctx)
 	Colossus.leapTo(giant, groundUnder(ctx, to))
 end
 
+-- While still outside the walls, follow the soldiers: switch to another open breach on the
+-- same side of town if it's clearly a shorter way to the nearest one. (Only the same side, so
+-- the walk between them stays outside the wall.)
+local function closerBreach(giant: Colossus.Colossus, current: any, ctx: Ctx): any
+	local target = nearestTarget(giant.position)
+	if not target then
+		return current
+	end
+	local goal = target.root.Position
+	local function cost(breach: any): number
+		return flat(breach.outside - giant.position).Magnitude + flat(goal - breach.inside).Magnitude
+	end
+	local side = flat(current.outside - current.inside).Unit
+	local best, bestCost = current, cost(current) - 25
+	for _, breach in ctx.breaches do
+		if
+			breach ~= current
+			and ctx.unlocked[breach.zone]
+			and flat(breach.outside - breach.inside).Unit:Dot(side) > 0.9
+		then
+			local c = cost(breach)
+			if c < bestCost then
+				best, bestCost = breach, c
+			end
+		end
+	end
+	return best
+end
+
 local function think(giant: Colossus.Colossus, brain: Brain, ctx: Ctx)
 	if giant.dead or giant.leap then
 		return
@@ -192,6 +224,10 @@ local function think(giant: Colossus.Colossus, brain: Brain, ctx: Ctx)
 		return
 	end
 
+	if brain.phase == "Approach" and ctx.now() >= brain.rethinkAt then
+		brain.rethinkAt = ctx.now() + 1
+		brain.breach = closerBreach(giant, brain.breach, ctx)
+	end
 	local breach = brain.breach
 	if brain.phase == "Approach" then
 		giant.goal = breach.outside
@@ -254,6 +290,7 @@ function Horde.attach(giant: Colossus.Colossus, role: Role, breach: any?, ctx: C
 		stuckCount = 0,
 		elevatedSince = nil,
 		leapReadyAt = 0,
+		rethinkAt = 0,
 	}
 	-- Thinks ten times a second (sight rays and flow lookups for a whole horde add up); the
 	-- giant keeps walking toward its last goal in between.

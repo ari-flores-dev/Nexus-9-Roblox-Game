@@ -34,7 +34,7 @@ export type Info = {
 	payload: PayloadRoute?,
 	breakthrough: Frontline.Layout?,
 	wild: Wild?,
-	bastion: any?, -- Last Bastion layout (see Maps/Emberwall)
+	bastion: any?, -- Last Bastion layout (see Maps/Fort)
 	cleanup: (() -> ())?, -- extra teardown (terrain water) when the map is replaced
 }
 
@@ -44,6 +44,13 @@ local builders: { [string]: (Instance, string) -> Info } = {
 	RailYards = require(script.RailYards),
 	Stonegate = require(script.Stonegate),
 	Emberwall = require(script.Emberwall),
+	Millbrook = require(script.Millbrook),
+	CrownSpire = require(script.CrownSpire),
+	ElderwoodGrove = require(script.ElderwoodGrove),
+	SaltglassCoast = require(script.SaltglassCoast),
+	PortVesper = require(script.PortVesper),
+	AshenMarch = require(script.AshenMarch),
+	HarrowRidge = require(script.HarrowRidge),
 }
 
 function Maps.exists(id: string): boolean
