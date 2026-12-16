@@ -201,7 +201,7 @@ local function spawnCover(parent: Instance, center: Vector3, faceNorth: boolean)
 	return model
 end
 
-function Frontline.build(parent: Instance): Layout
+function Frontline.build(parent: Instance, withSpawnCover: boolean?): Layout
 	local folder = Build.model("Frontline", parent)
 
 	local function objective(
@@ -266,14 +266,26 @@ function Frontline.build(parent: Instance): Layout
 		},
 	}
 
-	-- Cover at every spawn, facing the fight.
-	for _, phase in phases do
-		for team, spawn in phase.spawns do
-			spawnCover(folder, spawn.center.Position - Vector3.new(0, 3, 0), team == attackers)
+	-- Cover at every spawn, facing the fight (only in Breakthrough; it would block other
+	-- modes' routes).
+	if withSpawnCover ~= false then
+		for _, phase in phases do
+			for team, spawn in phase.spawns do
+				spawnCover(folder, spawn.center.Position - Vector3.new(0, 3, 0), team == attackers)
+			end
 		end
 	end
 
 	return { phases = phases }
+end
+
+-- Hides every capture ring (modes other than Breakthrough keep the props as scenery).
+function Frontline.hideRings(layout: Layout)
+	for _, phase in layout.phases do
+		for _, objective in phase.objectives do
+			objective.ring.Transparency = 1
+		end
+	end
 end
 
 -- A random spot inside a spawn area.

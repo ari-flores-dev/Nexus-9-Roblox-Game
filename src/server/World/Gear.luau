@@ -176,17 +176,158 @@ local function sabre(model: Model, hand: BasePart, grip: CFrame)
 	)
 end
 
+-- Bulldog Revolver: heavy top-break frame, fluted cylinder, bird's-head grip.
+local function bulldogRevolver(model: Model, hand: BasePart, grip: CFrame)
+	local piece = maker(model, hand, grip)
+	local frame = piece(Vector3.new(0.26, 0.4, 0.8), CFrame.new(0, 0.34, -0.3), Palette.Gunmetal, M.Metal)
+	piece(
+		Vector3.new(0.24, 0.62, 0.3),
+		CFrame.new(0, 0.02, 0.1) * CFrame.Angles(-0.35, 0, 0),
+		Palette.Wood,
+		M.Wood
+	)
+	tube(piece, 0.42, 0.42, Vector3.new(0, 0.36, -0.32), Palette.Iron) -- cylinder
+	tube(piece, 1.1, 0.16, Vector3.new(0, 0.44, -1.15), Palette.Gunmetal)
+	piece(Vector3.new(0.06, 0.2, 0.22), CFrame.new(0, 0.1, -0.15), Palette.Brass, M.Metal)
+	piece(Vector3.new(0.05, 0.1, 0.08), CFrame.new(0, 0.56, -1.6), Palette.Brass, M.Metal)
+	attachmentAt(frame, "Muzzle", (grip * CFrame.new(0, 0.44, -1.75)).Position)
+end
+
+-- Trench Sweeper: slim submachine gun with a snail drum on the left and a perforated jacket.
+local function trenchSweeper(model: Model, hand: BasePart, grip: CFrame)
+	local piece = maker(model, hand, grip)
+	local receiver = tube(piece, 1.6, 0.34, Vector3.new(0, 0.3, -0.6), Palette.Gunmetal)
+	tube(piece, 1.2, 0.42, Vector3.new(0, 0.3, -1.5), Palette.Soot) -- jacket
+	piece(
+		Vector3.new(0.28, 0.5, 1.2),
+		CFrame.new(0, -0.02, 0.75) * CFrame.Angles(-0.12, 0, 0),
+		Palette.Wood,
+		M.Wood
+	)
+	piece(
+		Vector3.new(0.55, 0.7, 0.7),
+		CFrame.new(-0.4, 0.2, -0.35) * CFrame.Angles(0, 0, math.pi / 2),
+		Palette.Brass,
+		M.Metal,
+		Enum.PartType.Cylinder
+	) -- snail drum
+	piece(Vector3.new(0.06, 0.2, 0.22), CFrame.new(0, 0.06, -0.15), Palette.Brass, M.Metal)
+	attachmentAt(receiver, "Muzzle", (grip * CFrame.new(0, 0.3, -2.15)).Position)
+end
+
+-- Ironside Rifle: long self-loader with a full walnut stock and a brass clip guide.
+local function ironsideRifle(model: Model, hand: BasePart, grip: CFrame)
+	local piece = maker(model, hand, grip)
+	local receiver = piece(Vector3.new(0.3, 0.38, 1.2), CFrame.new(0, 0.22, -0.4), Palette.Gunmetal, M.Metal)
+	piece(Vector3.new(0.3, 0.3, 2.4), CFrame.new(0, 0.1, -1.9), Palette.Wood, M.Wood)
+	piece(
+		Vector3.new(0.3, 0.55, 1.4),
+		CFrame.new(0, -0.06, 0.9) * CFrame.Angles(-0.12, 0, 0),
+		Palette.Wood,
+		M.Wood
+	)
+	piece(Vector3.new(0.34, 0.12, 0.5), CFrame.new(0, 0.46, -0.4), Palette.Brass, M.Metal) -- clip guide
+	tube(piece, 1.4, 0.15, Vector3.new(0, 0.3, -3.4), Palette.Gunmetal)
+	piece(Vector3.new(0.36, 0.34, 0.12), CFrame.new(0, 0.12, -2.9), Palette.Brass, M.Metal)
+	attachmentAt(receiver, "Muzzle", (grip * CFrame.new(0, 0.3, -4.15)).Position)
+end
+
+-- Thresher Gun: pan magazine on top, fat finned cooling shroud, spade grip stock.
+local function thresherGun(model: Model, hand: BasePart, grip: CFrame)
+	local piece = maker(model, hand, grip)
+	local receiver =
+		piece(Vector3.new(0.36, 0.45, 1.3), CFrame.new(0, 0.22, -0.35), Palette.Gunmetal, M.Metal)
+	tube(piece, 2, 0.6, Vector3.new(0, 0.28, -1.95), Palette.Iron) -- cooling shroud
+	for z = -1.2, -2.8, -0.4 do
+		tube(piece, 0.08, 0.68, Vector3.new(0, 0.28, z), Palette.Gunmetal) -- fins
+	end
+	piece(
+		Vector3.new(0.18, 1.3, 1.3),
+		CFrame.new(0, 0.62, -0.45) * CFrame.Angles(0, 0, math.pi / 2),
+		Palette.Brass,
+		M.Metal,
+		Enum.PartType.Cylinder
+	) -- pan magazine
+	piece(
+		Vector3.new(0.28, 0.5, 1.1),
+		CFrame.new(0, 0, 0.75) * CFrame.Angles(-0.15, 0, 0),
+		Palette.Wood,
+		M.Wood
+	)
+	tube(piece, 0.5, 0.14, Vector3.new(0, 0.28, -3.2), Palette.Gunmetal)
+	attachmentAt(receiver, "Muzzle", (grip * CFrame.new(0, 0.28, -3.5)).Position)
+end
+
 local HELD: { [string]: (Model, BasePart, CFrame) -> () } = {
 	KestrelPistol = kestrelPistol,
 	HarrierCarbine = harrierCarbine,
 	LeverCarbine = leverCarbine,
 	DrumTrenchGun = drumTrenchGun,
 	BlastPikes = blastPikes,
+	BulldogRevolver = bulldogRevolver,
+	TrenchSweeper = trenchSweeper,
+	IronsideRifle = ironsideRifle,
+	ThresherGun = thresherGun,
 }
 
 local HELD_IDS: { [string]: boolean } = { RigSabres = true }
 for id in HELD do
 	HELD_IDS[id] = true
+	HELD_IDS[id .. "Forged"] = true
+end
+
+-- Forged guns keep their shape but trade brass for glowing Aether, with a soft light.
+local function forge(weapon: Model)
+	local glow: BasePart? = nil
+	for _, part in weapon:GetDescendants() do
+		if part:IsA("BasePart") then
+			if part.Color == Palette.Brass or part.Color == Palette.DarkBrass then
+				part.Color = Palette.Aether
+				part.Material = M.Neon
+				glow = glow or part
+			elseif part.Color == Palette.Gunmetal then
+				part.Color = Color3.fromRGB(40, 52, 70)
+			end
+		end
+	end
+	if glow then
+		Build.light(glow, Palette.Aether, 6, 0.6)
+	end
+end
+
+-- Builds a held weapon model by id (a forged twin builds its base gun, then forges it).
+local function buildWeapon(weaponId: string, parent: Model, hand: BasePart, grip: CFrame): Model?
+	local config = (Combat.Weapons :: any)[weaponId]
+	local baseId = if config and config.baseId then config.baseId else weaponId
+	local build = HELD[baseId]
+	if not build then
+		return nil
+	end
+	local weapon = Build.model(weaponId, parent)
+	build(weapon, hand, grip)
+	if config and config.forged then
+		forge(weapon)
+	end
+	return weapon
+end
+
+-- A weapon on display (wall buys, the Fortune Crate, the Aether Forge): built around
+-- `cframe` (pointing along its -Z) and welded to `anchor`.
+function Gear.display(weaponId: string, anchor: BasePart, cframe: CFrame, parent: Instance): Model?
+	local holder = Build.model(`Display_{weaponId}`)
+	local weapon: Model? = nil
+	if weaponId == "RigSabres" then
+		weapon = Build.model("RigSabres", holder)
+		sabre(weapon :: Model, anchor, cframe)
+	else
+		weapon = buildWeapon(weaponId, holder, anchor, cframe)
+	end
+	if not weapon then
+		holder:Destroy()
+		return nil
+	end
+	holder.Parent = parent
+	return holder
 end
 
 local function rig(model: Model, back: BasePart, hip: BasePart, isR15: boolean)
@@ -284,10 +425,8 @@ function Gear.equip(character: Model, loadout: { string }?): boolean
 	local offset = if isR15 then CFrame.new(0, -0.25, -0.2) else CFrame.new(0, -1, -0.2)
 	local grip = hand.CFrame * offset
 	for _, weaponId in weapons do
-		local build = HELD[weaponId]
-		if build then
-			local weapon = Build.model(weaponId, model)
-			build(weapon, hand, grip)
+		if buildWeapon(weaponId, model, hand, grip) then
+			continue
 		elseif weaponId == "RigSabres" then
 			local sabres = Build.model("RigSabres", model)
 			sabre(sabres, hand, grip)

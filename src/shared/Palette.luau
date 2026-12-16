@@ -28,4 +28,13 @@ return table.freeze({
 	Ribbon = Color3.fromRGB(54, 110, 168), -- cool accent cloth
 	Outline = Color3.fromRGB(26, 20, 30), -- dark ink outline on characters and giants
 	Steam = Color3.fromRGB(222, 214, 196),
+	-- Towns (Stonegate, Emberwall and later maps)
+	Plaster = Color3.fromRGB(226, 212, 184),
+	Timber = Color3.fromRGB(70, 46, 34),
+	RoofSlate = Color3.fromRGB(74, 84, 104),
+	RoofTile = Color3.fromRGB(166, 82, 58),
+	Grass = Color3.fromRGB(104, 138, 74),
+	Cobble = Color3.fromRGB(116, 108, 100),
+	WallStone = Color3.fromRGB(150, 140, 124),
+	Lamp = Color3.fromRGB(255, 196, 120),
 })

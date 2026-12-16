@@ -1,8 +1,10 @@
 --!strict
 -- MatchController: everything about the match on screen.
+--   Vote screen: between matches, pick the next mode and map from a few cards.
 --   Deploy screen: your faction and role, the four class cards, and the Deploy button with the
 --     respawn timer. While it is up the camera slowly pans over the battlefield.
---   Objective bar (top center): phase, clock, and a badge per objective with its progress.
+--   Objective bar (top center): the mode's headline, clock, team scores, and a badge per
+--     objective with its progress (PvP modes; Last Bastion has its own HUD).
 --   World markers over the active objectives, and name tags over your teammates.
 --   Battle Points (bottom right) with "+100 Elimination" popups, the kill feed (top right),
 --   big banners for phase changes, overtime and the result, and the Tab scoreboard.
@@ -66,7 +68,12 @@ local objectiveBar: Frame
 local phaseText: TextLabel
 local clockText: TextLabel
 local roleText: TextLabel
+local myScoreText: TextLabel
+local enemyScoreText: TextLabel
 local badgeRow: Frame
+-- Vote
+local votePanel: Frame
+local voteCards: { [number]: TextButton } = {}
 local badges: { [string]: { frame: Frame, fill: Frame, letter: TextLabel, name: TextLabel } } = {}
 local markers: { [string]: { gui: BillboardGui, attachment: Attachment, label: TextLabel, fill: Frame } } = {}
 local bpText: TextLabel
@@ -149,6 +156,20 @@ end
 
 local function stateName(): string
 	return (matchState:GetAttribute("State") :: string?) or "Intermission"
+end
+
+-- Last Bastion (co-op against giants): no sides, no classes to pick.
+local function pve(): boolean
+	return matchState:GetAttribute("Pve") == true
+end
+
+-- Both teams have the same goal (King of the Hill, Team Deathmatch).
+local function symmetric(): boolean
+	return matchState:GetAttribute("Symmetric") == true
+end
+
+local function enemyTeam(): string
+	return if myTeam() == Match.Attackers then Match.Defenders else Match.Attackers
 end
 
 local function serverNow(): number
@@ -300,6 +321,27 @@ local function build()
 		Text = "",
 		TextStrokeTransparency = 0.3,
 	})
+	myScoreText = label({
+		Parent = objectiveBar,
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(0.5, -90, 0, 0),
+		Size = UDim2.fromOffset(110, 36),
+		Font = NUMBER_FONT,
+		TextSize = 30,
+		Text = "",
+		TextXAlignment = Enum.TextXAlignment.Right,
+		TextStrokeTransparency = 0.3,
+	})
+	enemyScoreText = label({
+		Parent = objectiveBar,
+		Position = UDim2.new(0.5, 90, 0, 0),
+		Size = UDim2.fromOffset(110, 36),
+		Font = NUMBER_FONT,
+		TextSize = 30,
+		Text = "",
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextStrokeTransparency = 0.3,
+	})
 	phaseText = label({
 		Parent = objectiveBar,
 		Position = UDim2.fromOffset(0, 36),
@@ -423,10 +465,11 @@ local function build()
 		})
 		label({
 			Parent = column,
+			Name = "Header",
 			Size = UDim2.new(1, 0, 0, 30),
 			Font = TITLE_FONT,
 			TextSize = 26,
-			Text = `{faction.displayName}  ·  {if team == Match.Attackers then "Attacking" else "Defending"}`,
+			Text = faction.displayName,
 			TextColor3 = factionColor(team),
 			TextXAlignment = Enum.TextXAlignment.Left,
 			ZIndex = 20,
@@ -558,6 +601,99 @@ local function build()
 		TextYAlignment = Enum.TextYAlignment.Top,
 		Text = "",
 	})
+
+	-- Vote ------------------------------------------------------------------------------------
+	votePanel = new("Frame", {
+		Parent = deployScreen,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.55),
+		Size = UDim2.fromOffset(4 * 236 - 16, 300),
+		BackgroundTransparency = 1,
+		Visible = false,
+	})
+	label({
+		Parent = votePanel,
+		Size = UDim2.new(1, 0, 0, 40),
+		Font = TITLE_FONT,
+		TextSize = 36,
+		Text = "CHOOSE THE NEXT BATTLE",
+		TextColor3 = Palette.Brass,
+		TextStrokeTransparency = 0.3,
+	})
+	for i = 1, 4 do
+		local card = new("TextButton", {
+			Parent = votePanel,
+			Name = `Vote{i}`,
+			Position = UDim2.fromOffset((i - 1) * 236, 56),
+			Size = UDim2.fromOffset(220, 220),
+			BackgroundColor3 = INK,
+			BackgroundTransparency = 0.15,
+			AutoButtonColor = false,
+			Text = "",
+			Visible = false,
+		}, { corner(8), stroke(Palette.DarkBrass, 2) })
+		label({
+			Parent = card,
+			Name = "Mode",
+			Position = UDim2.fromOffset(12, 12),
+			Size = UDim2.new(1, -24, 0, 32),
+			Font = TITLE_FONT,
+			TextSize = 28,
+			TextColor3 = Palette.Brass,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Text = "",
+		})
+		label({
+			Parent = card,
+			Name = "Map",
+			Position = UDim2.fromOffset(12, 46),
+			Size = UDim2.new(1, -24, 0, 20),
+			Font = NUMBER_FONT,
+			TextSize = 15,
+			TextColor3 = Palette.Parchment,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Text = "",
+		})
+		label({
+			Parent = card,
+			Name = "Blurb",
+			Position = UDim2.fromOffset(12, 74),
+			Size = UDim2.new(1, -24, 0, 100),
+			TextSize = 14,
+			TextWrapped = true,
+			TextColor3 = Palette.Stone,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextYAlignment = Enum.TextYAlignment.Top,
+			Text = "",
+		})
+		label({
+			Parent = card,
+			Name = "Votes",
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.new(0, 12, 1, -10),
+			Size = UDim2.new(1, -24, 0, 24),
+			Font = NUMBER_FONT,
+			TextSize = 18,
+			TextColor3 = Palette.Glow,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Text = "",
+		})
+		label({
+			Parent = card,
+			AnchorPoint = Vector2.new(1, 1),
+			Position = UDim2.new(1, -10, 1, -10),
+			Size = UDim2.fromOffset(30, 24),
+			Font = NUMBER_FONT,
+			TextSize = 16,
+			Text = tostring(i),
+			TextColor3 = Palette.Stone,
+		})
+		card.Activated:Connect(function()
+			remotes.CastVote:FireServer(i)
+			player:SetAttribute("VotedLocal", i)
+		end)
+		voteCards[i] = card
+	end
 end
 
 -- Objective badges and world markers --------------------------------------------------------
@@ -605,6 +741,7 @@ local function ensureObjective(entry: Instance)
 		TextSize = 12,
 		Text = string.upper((entry:GetAttribute("Name") :: string?) or id),
 	})
+	letter.Text = (entry:GetAttribute("Letter") :: string?) or id
 	badges[id] = { frame = frame, fill = fill, letter = letter, name = name }
 
 	-- World marker: a letter and progress bar that shows through walls.
@@ -638,7 +775,7 @@ local function ensureObjective(entry: Instance)
 		Size = UDim2.fromOffset(30, 24),
 		Font = NUMBER_FONT,
 		TextSize = 18,
-		Text = id,
+		Text = (entry:GetAttribute("Letter") :: string?) or id,
 		ZIndex = 2,
 	})
 	local _ = diamond
@@ -672,42 +809,85 @@ local STATUS_COLORS: { [string]: Color3 } = {
 	Contested = Palette.Parchment,
 	Recovering = Palette.Concord,
 	Held = Palette.DarkBrass,
+	Neutral = Palette.Stone,
 }
 
+local function statusColor(status: string): Color3
+	local holder = string.match(status, "^Held:(.+)$")
+	if holder then
+		return factionColor(holder)
+	end
+	return STATUS_COLORS[status] or Palette.DarkBrass
+end
+
+-- The word on an objective's world marker, from your side's point of view.
+local function markerVerb(kind: string, status: string): string
+	if status == "Contested" then
+		return "CONTESTED"
+	end
+	if kind == "Hill" then
+		local holder = string.match(status, "^Held:(.+)$")
+		return if holder == myTeam() then "HOLDING" elseif holder then "TAKE" else "CAPTURE"
+	elseif kind == "Payload" then
+		if attacking() then
+			return if status == "Attacking" then "PUSHING" else "PUSH"
+		end
+		return if status == "Attacking" then "STOP IT" else "HOLD"
+	end
+	if attacking() then
+		return if status == "Attacking" then "TAKING" else "ATTACK"
+	end
+	return if status == "Attacking" then "LOSING" else "DEFEND"
+end
+
 local function updateObjectives()
+	local folder = matchState:WaitForChild("Objectives") :: Folder
+	for id, badge in badges do
+		if not folder:FindFirstChild(id) then
+			badge.frame:Destroy()
+			markers[id].gui:Destroy()
+			markers[id].attachment:Destroy()
+			badges[id] = nil
+			markers[id] = nil
+		end
+	end
 	local phase = (matchState:GetAttribute("Phase") :: number?) or 1
 	local battle = stateName() == "Battle"
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	local cameraPosition = workspace.CurrentCamera.CFrame.Position
 	local from = if root and root:IsA("BasePart") then root.Position else cameraPosition
-	for _, entry in (matchState:WaitForChild("Objectives") :: Folder):GetChildren() do
+	for _, entry in folder:GetChildren() do
 		ensureObjective(entry)
 		local id = entry.Name
 		local badge = badges[id]
 		local marker = markers[id]
-		local inPhase = entry:GetAttribute("Phase") == phase
+		local shown = entry:GetAttribute("Shown")
+		local inPhase = if shown ~= nil then shown == true else entry:GetAttribute("Phase") == phase
+		local active = entry:GetAttribute("Active")
 		local status = (entry:GetAttribute("Status") :: string?) or "Locked"
+		local kind = (entry:GetAttribute("Kind") :: string?) or "Capture"
+		local live = entry:GetAttribute("Position") :: Vector3?
+		if live then
+			marker.attachment.WorldPosition = live + Vector3.new(0, if kind == "Payload" then 12 else 9, 0)
+		end
 		local progress = (entry:GetAttribute("Progress") :: number?) or 0
 		badge.frame.Visible = inPhase
 		badge.fill.Size = UDim2.fromScale(1, progress)
 		local done = status == "Done"
 		badge.letter.TextColor3 = if done then Palette.Stone else Palette.Parchment
-		local edge = badge.letter.Parent:FindFirstChildOfClass("UIStroke")
+		local box = badge.letter.Parent
+		local edge = box and box:FindFirstChildOfClass("UIStroke")
 		if edge then
-			edge.Color = STATUS_COLORS[status] or Palette.DarkBrass
+			edge.Color = statusColor(status)
 			edge.Thickness = if status == "Contested" or status == "Attacking" then 3 else 2
 		end
-		marker.gui.Enabled = battle and inPhase and not done
+		marker.gui.Enabled = battle and (if active ~= nil then active == true else inPhase) and not done
 		marker.fill.Size = UDim2.fromScale(progress, 1)
 		local position = marker.attachment.WorldPosition
 		local distance = math.floor((position - from).Magnitude + 0.5)
-		local verb = if status == "Contested"
-			then "CONTESTED"
-			elseif attacking() then (if status == "Attacking" then "TAKING" else "ATTACK")
-			else (if status == "Attacking" then "LOSING" else "DEFEND")
-		marker.label.Text = `{verb}  {distance}m`
-		marker.label.TextColor3 = STATUS_COLORS[status] or Palette.Parchment
+		marker.label.Text = `{markerVerb(kind, status)}  {distance}m`
+		marker.label.TextColor3 = statusColor(status)
 	end
 end
 
@@ -914,6 +1094,26 @@ local function refreshScoreboard()
 		return
 	end
 	for team, rows in scoreColumns do
+		-- Headers follow the mode: sides in Breakthrough and Payload, scores in symmetric modes,
+		-- one co-op column in Last Bastion.
+		local column = rows.Parent :: Frame
+		local header = column:FindFirstChild("Header") :: TextLabel?
+		local faction = (Match.Factions :: any)[team]
+		column.Visible = not pve() or team == myTeam()
+		column.Position = if pve()
+			then UDim2.new(0.25, 12, 0, 12)
+			else UDim2.new(if team == Match.Attackers then 0 else 0.5, 12, 0, 12)
+		if header then
+			local score = matchState:GetAttribute(`Score_{team}`)
+			header.Text = if pve()
+				then `{string.upper((matchState:GetAttribute("ModeName") :: string?) or "")}  ·  {(matchState:GetAttribute(
+					"MapName"
+				) :: string?) or ""}`
+				elseif symmetric() then `{faction.displayName}  ·  {score or 0}`
+				else `{faction.displayName}  ·  {if team == Match.Attackers
+					then "Attacking"
+					else "Defending"}`
+		end
 		for _, child in rows:GetChildren() do
 			if child:IsA("Frame") then
 				child:Destroy()
@@ -988,7 +1188,10 @@ local function setDeployVisible(visible: boolean)
 				end
 				local keys = { Enum.KeyCode.One, Enum.KeyCode.Two, Enum.KeyCode.Three, Enum.KeyCode.Four }
 				local index = table.find(keys, input.KeyCode)
-				if index then
+				if index and stateName() == "Vote" then
+					remotes.CastVote:FireServer(index)
+					player:SetAttribute("VotedLocal", index)
+				elseif index then
 					MatchController:ChooseClass(Classes.Order[index])
 				elseif input.KeyCode == Enum.KeyCode.DPadLeft or input.KeyCode == Enum.KeyCode.DPadRight then
 					local current = table.find(Classes.Order, chosenClass()) or 1
@@ -1021,23 +1224,79 @@ local function updateDeploy()
 	local alive = aliveCharacter() ~= nil
 	local deployed = player:GetAttribute("Deployed") == true
 	local show = state == "Ended"
+		or state == "Vote"
 		or (not deployed and not alive and (diedAt == 0 or os.clock() - diedAt >= DEATH_CAM_SECONDS))
 		or state == "Intermission"
 	setDeployVisible(show)
 	if not show then
 		return
 	end
+	local endsAt = (matchState:GetAttribute("EndsAt") :: number?) or 0
+
+	-- The vote between matches.
+	local voting = state == "Vote"
+	votePanel.Visible = voting
+	if voting then
+		resultsPanel.Visible = false
+		deployButton.Visible = false
+		for _, card in classCards do
+			card.Visible = false
+		end
+		deployFaction.Text = "NEXT BATTLE"
+		deployFaction.TextColor3 = Palette.Brass
+		deployPhase.Text = `Vote closes in {clockString(endsAt - serverNow())}`
+		deployInfo.Text = "Click a card or press 1 to 4 to vote."
+		local mine = player:GetAttribute("VotedLocal") or player:GetAttribute("VotedFor")
+		local folder = matchState:FindFirstChild("Vote")
+		for i, card in voteCards do
+			local option = folder and folder:FindFirstChild(`Option{i}`)
+			card.Visible = option ~= nil
+			if option then
+				local function setText(name: string, text: string)
+					local child = card:FindFirstChild(name)
+					if child and child:IsA("TextLabel") then
+						child.Text = text
+					end
+				end
+				local votes = (option:GetAttribute("Votes") :: number?) or 0
+				setText("Mode", (option:GetAttribute("ModeName") :: string?) or "")
+				setText("Map", string.upper((option:GetAttribute("MapName") :: string?) or ""))
+				setText("Blurb", (option:GetAttribute("Blurb") :: string?) or "")
+				setText("Votes", `{votes} {if votes == 1 then "vote" else "votes"}`)
+				local edge = card:FindFirstChildOfClass("UIStroke")
+				local picked = mine == i
+				if edge then
+					edge.Color = if picked then Palette.Glow else Palette.DarkBrass
+					edge.Thickness = if picked then 3 else 2
+				end
+				card.BackgroundTransparency = if picked then 0.02 else 0.2
+			end
+		end
+		return
+	end
+	player:SetAttribute("VotedLocal", nil)
 
 	local team = myTeam()
 	local faction = (Match.Factions :: any)[team]
-	deployFaction.Text = if faction
-		then `{string.upper(faction.displayName)}  ·  {if attacking() then "ATTACKING" else "DEFENDING"}`
-		else ""
-	deployFaction.TextColor3 = factionColor(team)
+	local modeName = (matchState:GetAttribute("ModeName") :: string?) or ""
+	local mapName = (matchState:GetAttribute("MapName") :: string?) or ""
+	if pve() then
+		deployFaction.Text = string.upper(modeName)
+		deployFaction.TextColor3 = Palette.Brass
+	else
+		deployFaction.Text = if not faction
+			then ""
+			elseif symmetric() then string.upper(faction.displayName)
+			else `{string.upper(faction.displayName)}  ·  {if attacking()
+				then "ATTACKING"
+				else "DEFENDING"}`
+		deployFaction.TextColor3 = factionColor(team)
+	end
 	local phase = (matchState:GetAttribute("Phase") :: number?) or 1
 	local count = (matchState:GetAttribute("PhaseCount") :: number?) or 3
-	deployPhase.Text =
-		`Breakthrough  ·  Phase {phase} of {count}: {(matchState:GetAttribute("PhaseName") :: string?) or ""}`
+	deployPhase.Text = if matchState:GetAttribute("Mode") == "Breakthrough"
+		then `{mapName}  ·  Phase {phase} of {count}: {(matchState:GetAttribute("PhaseName") :: string?) or ""}`
+		else `{modeName}  ·  {mapName}`
 
 	local chosen = chosenClass()
 	for id, card in classCards do
@@ -1053,24 +1312,36 @@ local function updateDeploy()
 	local ended = state == "Ended"
 	resultsPanel.Visible = ended
 	for _, card in classCards do
-		card.Visible = not ended
+		card.Visible = not ended and not pve()
 	end
-	local endsAt = (matchState:GetAttribute("EndsAt") :: number?) or 0
 	if ended then
 		local winner = (matchState:GetAttribute("Winner") :: string?) or ""
-		local won = winner == team
-		resultsTitle.Text = if won then "VICTORY" else "DEFEAT"
-		resultsTitle.TextColor3 = if won then Palette.Brass else Palette.Health
-		local winFaction = (Match.Factions :: any)[winner]
-		resultsSub.Text = if winFaction then `The {winFaction.displayName} win the battle` else ""
+		local title = (matchState:GetAttribute("ResultTitle") :: string?) or ""
+		local subtitle = (matchState:GetAttribute("ResultSubtitle") :: string?) or ""
 		local me = (matchState:FindFirstChild("Roster") :: Folder):FindFirstChild(`Player_{player.UserId}`)
 		local kills = if me then me:GetAttribute("Kills") else 0
 		local deaths = if me then me:GetAttribute("Deaths") else 0
 		local score = if me then me:GetAttribute("Score") else 0
-		resultsStats.Text =
-			`Your battle: {kills} eliminations, {deaths} deaths, {score} score.\n\nNext battle in {clockString(
-				endsAt - serverNow()
-			)}. Press Tab to see the scoreboard.`
+		local next = `Next vote in {clockString(endsAt - serverNow())}. Press Tab to see the scoreboard.`
+		if pve() then
+			resultsTitle.Text = string.upper(if title ~= "" then title else "Game over")
+			resultsTitle.TextColor3 = Palette.Health
+			resultsSub.Text = subtitle
+			resultsStats.Text = `Your stand: {kills} giants felled, {score} points.\n\n{next}`
+		else
+			local won = winner == team
+			resultsTitle.Text = if winner == "" then "DRAW" elseif won then "VICTORY" else "DEFEAT"
+			resultsTitle.TextColor3 = if winner == ""
+				then Palette.Parchment
+				elseif won then Palette.Brass
+				else Palette.Health
+			local winFaction = (Match.Factions :: any)[winner]
+			resultsSub.Text = if subtitle ~= "" and title ~= ""
+				then `{title}  ·  {subtitle}`
+				elseif winFaction then `The {winFaction.displayName} win the battle`
+				else subtitle
+			resultsStats.Text = `Your battle: {kills} eliminations, {deaths} deaths, {score} score.\n\n{next}`
+		end
 		deployButton.Visible = false
 		deployInfo.Text = ""
 		return
@@ -1078,6 +1349,20 @@ local function updateDeploy()
 
 	deployButton.Visible = true
 	local killedBy = (player:GetAttribute("KilledBy") :: string?) or ""
+	if pve() then
+		-- Last Bastion: everyone deploys together; the fallen return at the next round.
+		deployButton.BackgroundColor3 = INK
+		if state == "Intermission" then
+			deployButton.Text = `HOLD THE LINE IN {clockString(endsAt - serverNow())}`
+			deployInfo.Text =
+				"Co-op survival. Earn points, open gates, light the Boiler to power your Skyhook Rig."
+		else
+			deployButton.Text = "BACK NEXT ROUND"
+			deployInfo.Text =
+				"You bled out. You'll return at the start of the next round with a pistol and sabres."
+		end
+		return
+	end
 	if state == "Intermission" then
 		deployButton.Text = `BATTLE IN {clockString(endsAt - serverNow())}`
 		deployButton.BackgroundColor3 = INK
@@ -1105,8 +1390,13 @@ local function overviewCamera(dt: number)
 		return
 	end
 	panAngle += dt * 0.03
-	local center = Vector3.new(0, 0, if attacking() then 120 else -120)
-	local offset = Vector3.new(math.sin(panAngle) * 260, 150, math.cos(panAngle) * 260)
+	local center = (matchState:GetAttribute("OverviewCenter") :: Vector3?) or Vector3.zero
+	local radius = (matchState:GetAttribute("OverviewRadius") :: number?) or 260
+	local height = (matchState:GetAttribute("OverviewHeight") :: number?) or 150
+	if matchState:GetAttribute("Mode") == "Breakthrough" then
+		center += Vector3.new(0, 0, if attacking() then 120 else -120)
+	end
+	local offset = Vector3.new(math.sin(panAngle) * radius, height, math.cos(panAngle) * radius)
 	local camera = workspace.CurrentCamera
 	camera.CameraType = Enum.CameraType.Scriptable
 	camera.FieldOfView = 60
@@ -1121,7 +1411,7 @@ local function updateBar()
 	local overtime = matchState:GetAttribute("Overtime") == true
 	local phase = (matchState:GetAttribute("Phase") :: number?) or 1
 	local count = (matchState:GetAttribute("PhaseCount") :: number?) or 3
-	objectiveBar.Visible = state == "Battle"
+	objectiveBar.Visible = state == "Battle" and not pve()
 	if overtime then
 		clockText.Text = "OVERTIME"
 		clockText.TextColor3 = Palette.Health
@@ -1130,20 +1420,28 @@ local function updateBar()
 		clockText.Text = clockString(left)
 		clockText.TextColor3 = if left < 30 then Palette.Health else Palette.Parchment
 	end
-	phaseText.Text =
-		`PHASE {phase}/{count}  ·  {string.upper((matchState:GetAttribute("PhaseName") :: string?) or "")}`
-	roleText.Text = if attacking() then "ATTACK" else "DEFEND"
+	local headline = matchState:GetAttribute("Headline") :: string?
+	phaseText.Text = headline
+		or `PHASE {phase}/{count}  ·  {string.upper((matchState:GetAttribute("PhaseName") :: string?) or "")}`
+	roleText.Text = if symmetric() then "" elseif attacking() then "ATTACK" else "DEFEND"
 	roleText.TextColor3 = factionColor(myTeam())
+	-- Team scores either side of the clock (King of the Hill, Team Deathmatch).
+	local mine = matchState:GetAttribute(`Score_{myTeam()}`) :: number?
+	local theirs = matchState:GetAttribute(`Score_{enemyTeam()}`) :: number?
+	myScoreText.Text = if mine then tostring(mine) else ""
+	myScoreText.TextColor3 = factionColor(myTeam())
+	enemyScoreText.Text = if theirs then tostring(theirs) else ""
+	enemyScoreText.TextColor3 = factionColor(enemyTeam())
 	local bp = (player:GetAttribute("BattlePoints") :: number?) or 0
 	bpText.Text = `BATTLE POINTS  {bp}`
-	bpText.Visible = state == "Battle"
+	bpText.Visible = state == "Battle" and not pve()
 end
 
 -- Lifecycle ---------------------------------------------------------------------------------
 
 function MatchController.Init(_self: Self, all: { [string]: any })
 	controllers = all
-	for _, name in { "ChooseClass", "Deploy" } do
+	for _, name in { "ChooseClass", "Deploy", "CastVote" } do
 		remotes[name] = Net.event(name)
 	end
 	matchState = ReplicatedStorage:WaitForChild("MatchState") :: Folder

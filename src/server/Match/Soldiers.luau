@@ -31,6 +31,7 @@ export type Soldier = {
 	root: BasePart,
 	damage: { DamageNote },
 	down: boolean,
+	lastStand: boolean, -- Last Bastion: downed but not dead, waiting for a revive
 }
 
 export type DownInfo = {
@@ -45,6 +46,9 @@ local Soldiers = {}
 
 local byCharacter: { [Model]: Soldier } = {}
 Soldiers.onDown = nil :: ((DownInfo) -> ())?
+-- When set (Last Bastion), a hit that would kill a soldier calls this instead. Return true to
+-- keep them alive on 1 HP (they go into last stand); false lets the hit kill them.
+Soldiers.onLethal = nil :: ((Soldier, Combatant?, string) -> boolean)?
 
 function Soldiers.register(combatant: Combatant, character: Model): Soldier?
 	local humanoid = character:FindFirstChildOfClass("Humanoid")
@@ -59,6 +63,7 @@ function Soldiers.register(combatant: Combatant, character: Model): Soldier?
 		root = root,
 		damage = {},
 		down = false,
+		lastStand = false,
 	}
 	byCharacter[character] = soldier
 	character:SetAttribute("Team", combatant.team)
@@ -153,6 +158,22 @@ function Soldiers.isAlive(soldier: Soldier): boolean
 	return not soldier.down and soldier.humanoid.Health > 0 and soldier.character.Parent ~= nil
 end
 
+-- A soldier that giants and bots should go after: alive and not in last stand.
+function Soldiers.isTargetable(soldier: Soldier): boolean
+	return Soldiers.isAlive(soldier) and not soldier.lastStand
+end
+
+-- Every living soldier that can be attacked (not in last stand), optionally one team's.
+function Soldiers.targets(team: string?): { Soldier }
+	local list = {}
+	for _, soldier in byCharacter do
+		if Soldiers.isTargetable(soldier) and (team == nil or soldier.combatant.team == team) then
+			table.insert(list, soldier)
+		end
+	end
+	return list
+end
+
 -- Every living soldier, optionally only one team's.
 function Soldiers.alive(team: string?): { Soldier }
 	local list = {}
@@ -189,11 +210,15 @@ function Soldiers.damage(victim: Soldier, by: Combatant?, amount: number, weapon
 	if not Soldiers.isAlive(victim) or not Soldiers.areEnemies(by, victim.combatant) then
 		return 0
 	end
-	if victim.character:FindFirstChildOfClass("ForceField") then
+	if victim.character:FindFirstChildOfClass("ForceField") or victim.lastStand then
 		return 0
 	end
 	local dealt = math.min(amount, victim.humanoid.Health)
 	Soldiers.noteDamage(victim, by, dealt, weapon)
+	local lethal = Soldiers.onLethal
+	if lethal and amount >= victim.humanoid.Health and lethal(victim, by, weapon) then
+		return dealt
+	end
 	victim.humanoid:TakeDamage(amount)
 	return dealt
 end
